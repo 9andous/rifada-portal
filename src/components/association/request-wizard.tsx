@@ -13,27 +13,47 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DiscardDraftButton } from "@/components/requests/request-actions";
 import { Button } from "@/components/ui/button";
-import { RefNumber } from "@/components/ui/ref-number";
-import { hijriCaption } from "@/components/ui/hijri-date-input";
+import { ReferenceCard } from "@/components/requests/reference-card";
+import { HijriDateInput } from "@/components/ui/hijri-date-input";
 import { Alert } from "@/components/ui/surface";
-import type { MissingItem } from "@/lib/completeness";
+import { MAX_SPAN_DAYS, type MissingItem } from "@/lib/completeness";
 import { cn } from "@/lib/cn";
 import { toast } from "@/components/ui/toaster";
-import { formatHijri, formatNumber, formatTime } from "@/lib/format";
-import { GENERAL_FIELD_LABELS, REQUIRED_GENERAL_FIELDS } from "@/lib/requests";
+import { formatHijri, formatHijriDateTime, formatNumber, formatTime, isoPlusDays } from "@/lib/format";
+import { formatGoals, formatTargetGroups, GENERAL_FIELD_LABELS, parseGoals, parseTargetGroups, REQUIRED_GENERAL_FIELDS, type RequestGoal, type TargetGroup } from "@/lib/requests";
 import { REQUEST_LIMITS } from "@/lib/validation/requests";
 import { riyadhDateString } from "@/lib/working-days";
 import {
   createDraftFromFormAction,
+  checkRequestAction,
   saveDraftAction,
   submitRequestAction,
 } from "@/server/actions/requests";
 import { AttachmentCard, type AttachmentCardProps } from "./attachment-card";
+import { GoalsTable, TargetGroupsTable } from "@/components/requests/structured-lists";
+import { ProgramList } from "@/components/requests/program-list";
 import { FIELD_INPUT, FormField, StepCard, StepsAside } from "./fields";
+import {
+  CheckList,
+  GoalsField,
+  SelectField,
+  TargetGroupsField,
+  type WizardChoice,
+  type WizardProgram,
+  type WizardRequestType,
+  type WizardTrack,
+} from "./request-scope-fields";
+
+export type { WizardChoice, WizardProgram, WizardRequestType, WizardTrack };
 
 export type WizardDefaults = {
   trackId: string;
   requestTypeId: string;
+  /** What the association wrote for a type that asks for it, such as «أخرى» (D-151). */
+  requestTypeDetail: string;
+  /** The programmes of the track, the main one first, and the chosen initiatives (D-151, 2026-11-12). */
+  programIds: string[];
+  initiativeIds: string[];
   title: string;
   description: string;
   goals: string;
@@ -45,12 +65,6 @@ export type WizardDefaults = {
   partners: string;
 };
 
-export type WizardChoice = {
-  id: string;
-  name: string;
-  description: string | null;
-};
-
 type StepKey = "about" | "details" | "files" | "review";
 type Step = { key: StepKey; title: string; hint: string; short: string };
 
@@ -58,13 +72,13 @@ const STEPS: Step[] = [
   {
     key: "about",
     title: "عن المشروع",
-    hint: "الاسم والمسار ونوع الطلب، ووصف لما تريدون تنفيذه.",
-    short: "الاسم والوصف",
+    hint: "اسم البرنامج المقترح والمسار والبرنامج والمبادرات.",
+    short: "الاسم والبرنامج",
   },
   {
     key: "details",
     title: "التفاصيل والموعد",
-    hint: "المستفيدون والفترة والميزانية ومؤشرات القياس والشركاء.",
+    hint: "نوع الطلب، والوصف والأهداف ومؤشراتها، والمستفيدون والفترة والميزانية والشركاء.",
     short: "الأرقام والموعد",
   },
   {
@@ -83,17 +97,23 @@ const STEPS: Step[] = [
 
 const FIELD_STEP: Record<string, StepKey> = {
   trackId: "about",
-  requestTypeId: "about",
+  programId: "about",
+  initiativeIds: "about",
   title: "about",
-  description: "about",
-  goals: "about",
+  description: "details",
+  goals: "details",
   expectedBeneficiaries: "details",
   startDate: "details",
   endDate: "details",
   estimatedBudget: "details",
   kpis: "details",
   partners: "details",
+  requestTypeId: "details",
+  requestTypeDetail: "details",
 };
+
+const SEND_BLOCKED = "لم يُرسل الطلب بعد. أكملوا ما يلي ثم أعيدوا الإرسال:";
+const STEP_BLOCKED = "لا يمكن الانتقال إلى الخطوة التالية قبل إكمال ما يلي:";
 
 /** The step that holds a field of the save or the completeness check. */
 function stepOf(field: string): StepKey {
@@ -103,99 +123,7 @@ function stepOf(field: string): StepKey {
 
 /** «١٢ رجب ١٤٤٨ هـ» for a YYYY-MM-DD value. */
 const hijri = (value: string | undefined) =>
-  hijriCaption(value ?? "")?.replace("الموافق ", "") ?? value ?? "";
-
-/**
- * A date picker (the browser's calendar) with the Hijri date written under it as the officer picks.
- * `min` greys out the days before it in the calendar; the server checks the same rule.
- */
-function DateField({
-  id,
-  name,
-  value,
-  onChange,
-  min,
-  invalid,
-}: {
-  id: string;
-  name: string;
-  value: string;
-  onChange: (value: string) => void;
-  min?: string;
-  invalid?: boolean;
-}) {
-  const caption = hijriCaption(value);
-  return (
-    <div className="flex flex-col gap-1">
-      <input
-        id={id}
-        name={name}
-        type="date"
-        dir="ltr"
-        value={value}
-        min={min}
-        onChange={(e) => onChange(e.target.value)}
-        aria-invalid={invalid}
-        className={cn(FIELD_INPUT, "h-11 max-w-60")}
-      />
-      <span
-        className={cn(
-          "text-sm",
-          caption ? "font-semibold text-primary" : "text-ink-muted",
-        )}
-        aria-live="polite"
-      >
-        {caption ?? "اختاروا التاريخ من التقويم، ويظهر هنا بالهجري."}
-      </span>
-    </div>
-  );
-}
-
-/** A native select of tracks or request types, with the chosen one's description under it. */
-function ChoiceField({
-  id,
-  name,
-  label,
-  hint,
-  options,
-  defaultValue,
-  error,
-}: {
-  id: string;
-  name: string;
-  label: string;
-  hint: string;
-  options: WizardChoice[];
-  defaultValue: string;
-  error?: string;
-}) {
-  const [value, setValue] = useState(defaultValue);
-  const chosen = options.find((o) => o.id === value);
-  return (
-    <FormField id={id} label={label} hint={hint} error={error}>
-      <select
-        id={id}
-        name={name}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        aria-invalid={Boolean(error)}
-        className={cn(FIELD_INPUT, "h-11")}
-      >
-        <option value="">اختاروا من القائمة</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.name}
-          </option>
-        ))}
-      </select>
-      {chosen?.description ? (
-        <p className="text-sm leading-relaxed text-ink-muted">
-          {chosen.description}
-        </p>
-      ) : null}
-    </FormField>
-  );
-}
+  value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatHijri(new Date(`${value}T12:00:00Z`)) : "";
 
 function ReviewBlock({
   title,
@@ -267,19 +195,25 @@ export function RequestWizard({
   returnedAt,
   defaults,
   tracks,
+  programs,
   requestTypes,
   ownFiles,
   canDiscard,
   requestTitle,
+  initialStep = 0,
 }: {
   /** Null for a new request: the draft is created on the first move to the next step. */
   requestId: string | null;
+  /** The step to open on (the edit page's `?step=`, after a new request's draft is created). */
+  initialStep?: number;
   returned: boolean;
   returnNote: string | null;
   returnedAt: Date | null;
   defaults: WizardDefaults;
-  tracks: WizardChoice[];
-  requestTypes: WizardChoice[];
+  tracks: WizardTrack[];
+  /** The programmes with their goals and initiatives; each track offers those it covers (D-151). */
+  programs: WizardProgram[];
+  requestTypes: WizardRequestType[];
   /** The association's files: the plan, the budget, partnership letters (D-123). */
   ownFiles: Omit<AttachmentCardProps, "error">;
   canDiscard: boolean;
@@ -293,12 +227,76 @@ export function RequestWizard({
 
   const steps = STEPS;
   const [id, setId] = useState(requestId);
+
+  // What the association picks (D-151): the track, then a programme it covers and one or more of the
+  // programme's initiatives. The goals it writes itself, each with its measure.
+  const [trackId, setTrackId] = useState(defaults.trackId);
+  const [programIds, setProgramIds] = useState(defaults.programIds);
+  const [initiativeIds, setInitiativeIds] = useState(defaults.initiativeIds);
+  const [requestTypeId, setRequestTypeId] = useState(defaults.requestTypeId);
+  const [goals, setGoals] = useState<RequestGoal[]>(() => parseGoals(defaults.goals));
+  const [groups, setGroups] = useState<TargetGroup[]>(() => parseTargetGroups(defaults.expectedBeneficiaries));
+  const track = tracks.find((t) => t.id === trackId);
+  const trackPrograms = track ? programs.filter((p) => track.programIds.includes(p.id)) : [];
+  // Several programmes may be chosen (owner's review, 2026-11-12), each bringing its own initiatives.
+  const chosenPrograms = programIds.map((pid) => trackPrograms.find((p) => p.id === pid)).filter((p): p is WizardProgram => Boolean(p));
+  const programOf = (iid: string) => chosenPrograms.find((p) => p.initiatives.some((i) => i.id === iid));
+  const chosenInitiatives = initiativeIds.filter((iid) => programOf(iid));
+  const requestType = requestTypes.find((t) => t.id === requestTypeId);
+  const goalsText = formatGoals(goals);
+  const groupsText = formatTargetGroups(groups);
+
+  function touch(...fields: string[]) {
+    dirty.current = true;
+    clearFieldErrors(...fields);
+  }
+
+  function changeTrack(next: string) {
+    touch("trackId", "programId", "initiativeIds");
+    setTrackId(next);
+    const covered = tracks.find((t) => t.id === next)?.programIds ?? [];
+    if (programIds.some((pid) => !covered.includes(pid))) changePrograms(programIds.filter((pid) => covered.includes(pid)));
+  }
+
+  /** The programmes ticked, in the order chosen; the initiatives of a programme dropped go with it. */
+  function changePrograms(next: string[]) {
+    touch("programId", "initiativeIds");
+    const ordered = [...programIds.filter((pid) => next.includes(pid)), ...next.filter((pid) => !programIds.includes(pid))];
+    setProgramIds(ordered);
+    const kept = new Set(programs.filter((p) => ordered.includes(p.id)).flatMap((p) => p.initiatives.map((i) => i.id)));
+    setInitiativeIds((ids) => ids.filter((iid) => kept.has(iid)));
+  }
+
+  /** The initiatives ticked in one programme's list; the other programmes' stay as they are. */
+  function changeInitiatives(program: WizardProgram, next: string[]) {
+    touch("initiativeIds");
+    const own = new Set(program.initiatives.map((i) => i.id));
+    setInitiativeIds((ids) => [...ids.filter((iid) => !own.has(iid) || next.includes(iid)), ...next.filter((iid) => !ids.includes(iid))]);
+  }
   const [startDate, setStartDate] = useState(defaults.startDate);
   const [endDate, setEndDate] = useState(defaults.endDate);
   // The start may not be before today (D-123); computed once, in Riyadh time like the server.
   const [today] = useState(() => riyadhDateString(new Date()));
+  // The end follows the start (D-141): a start that leaves the end outside the allowed period clears it.
+  const latestEnd = startDate ? isoPlusDays(startDate, MAX_SPAN_DAYS) : undefined;
+  function changeStartDate(next: string) {
+    dirty.current = true;
+    clearFieldErrors("startDate", "endDate");
+    setStartDate(next);
+    if (next && endDate && (endDate < next || endDate > isoPlusDays(next, MAX_SPAN_DAYS))) {
+      setEndDate("");
+      toast("اختاروا تاريخ النهاية من جديد", { description: "لم يعد يناسب تاريخ البداية الجديد." });
+    }
+  }
 
-  const [step, setStep] = useState(0);
+  function changeEndDate(next: string) {
+    dirty.current = true;
+    clearFieldErrors("endDate");
+    setEndDate(next);
+  }
+
+  const [step, setStep] = useState(() => Math.min(Math.max(0, initialStep), STEPS.length - 1));
+  const created = useRef<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string | undefined>>({});
   const [missing, setMissing] = useState<MissingItem[]>([]);
   const [busy, setBusy] = useState<null | "move" | "leave" | "submit">(null);
@@ -315,6 +313,16 @@ export function RequestWizard({
     );
   const err = (name: string) =>
     errors[name] ?? missing.find((m) => m.field === name)?.message;
+
+  /** A field the officer changes drops its message; the server checks it again at the next save or send. */
+  function clearFieldErrors(...names: string[]) {
+    setErrors((all) => (names.some((n) => all[n]) ? Object.fromEntries(Object.entries(all).filter(([k]) => !names.includes(k))) : all));
+    const left = missing.filter((m) => !names.includes(m.field));
+    if (left.length === missing.length) return;
+    setMissing(left);
+    // Nothing left of a refused send: its banner goes too.
+    if (left.length === 0) setFailure(null);
+  }
 
   useEffect(
     () => () => {
@@ -355,9 +363,12 @@ export function RequestWizard({
       ? await saveDraftAction(id, {}, data)
       : await createDraftFromFormAction({}, data);
     setSaving(false);
-    // The draft exists from here on, even if a value was refused. The address stays as it is: the
-    // refresh after each save re-renders the current page, and this one keeps the form's state.
-    if (!id && r.createdId) setId(r.createdId);
+    // The draft exists from here on, even if a value was refused. The next successful move continues
+    // on the draft's own edit page, so its files are read back from the server (owner's review, D-130).
+    if (!id && r.createdId) {
+      setId(r.createdId);
+      created.current = r.createdId;
+    }
     if (!r.ok) {
       setErrors(r.errors ?? {});
       const first = Object.keys(r.errors ?? {})[0];
@@ -383,6 +394,12 @@ export function RequestWizard({
     setValues(out);
   }
 
+  // Opened straight on the review step: read the saved values the review lists.
+  useEffect(() => {
+    if (steps[step].key === "review") readValues();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function scrollTop() {
     requestAnimationFrame(() =>
       topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
@@ -394,12 +411,38 @@ export function RequestWizard({
     cancelAutosave();
     setBusy("move");
     const ok = await save();
+    // Moving forward: the steps being left must pass the completeness check first, so nothing is
+    // left to fix at the end. Going back is always allowed.
+    const blocking = ok && index > step ? await stepsBlocking(step, index) : [];
     setBusy(null);
     if (!ok) return;
+    if (blocking === null || blocking.length) {
+      setMissing(blocking ?? []);
+      setFailure(blocking ? STEP_BLOCKED : "تعذّر التحقق من البيانات. أعيدوا المحاولة.");
+      if (blocking?.[0]) showField(blocking[0].field);
+      else scrollTop();
+      return;
+    }
+    if (!requestId && created.current) {
+      router.replace(`/association/requests/${created.current}/edit?step=${index}`, { scroll: false });
+      return;
+    }
     if (steps[index].key === "review") readValues();
     setMissing([]);
     setStep(index);
     scrollTop();
+  }
+
+  /** What the server's check still refuses in the steps from `from` up to (not including) `to`; null if it could not run. */
+  async function stepsBlocking(from: number, to: number): Promise<MissingItem[] | null> {
+    const rid = created.current ?? id;
+    if (!rid) return null;
+    const r = await checkRequestAction(rid).catch(() => null);
+    if (!r?.ok) return null;
+    return (r.missing ?? []).filter((m) => {
+      const at = steps.findIndex((s) => s.key === stepOf(m.field));
+      return at >= from && at < to;
+    });
   }
 
   async function saveAndLeave() {
@@ -422,15 +465,10 @@ export function RequestWizard({
     setFailure(null);
     const r = await submitRequestAction(id, {}, new FormData(formRef.current));
     if (r.ok) {
-      // The reference number goes in the pop-up; the request page no longer repeats it in a notice (D-124).
+      // The reference number goes in the pop-up, which stays until «حسنًا» so it is not missed (D-124, D-150).
       toast(returned ? "أُعيد إرسال الطلب" : "تم إرسال طلبكم بنجاح", {
-        description: r.referenceNo ? (
-          <>
-            رقم الطلب <RefNumber value={r.referenceNo} className="font-bold text-ink" />. احتفظوا به للرجوع إليه.
-          </>
-        ) : (
-          "وصل إلى الوحدة الإشرافية."
-        ),
+        description: r.referenceNo ? <ReferenceCard value={r.referenceNo} /> : "وصل إلى الوحدة الإشرافية.",
+        persist: Boolean(r.referenceNo),
       });
       router.push(`/association/requests/${id}`);
       return;
@@ -438,7 +476,7 @@ export function RequestWizard({
     setBusy(null);
     setErrors(r.errors ?? {});
     setMissing(r.missing ?? []);
-    setFailure(r.message ?? "لم يُرسل الطلب.");
+    setFailure(r.missing?.length ? SEND_BLOCKED : (r.message ?? "لم يُرسل الطلب."));
     const first = r.missing?.[0]?.field ?? Object.keys(r.errors ?? {})[0];
     if (first && stepOf(first) !== "review") showField(first);
     else scrollTop();
@@ -460,8 +498,18 @@ export function RequestWizard({
   if (current.key === "review") {
     if (!values.trackId)
       needs.push({ label: "المسار المستهدف: لم يُختر بعد", field: "trackId" });
+    if (chosenPrograms.length === 0)
+      needs.push({ label: "البرامج: لم يُختر برنامج بعد", field: "programId" });
+    for (const p of chosenPrograms.filter((x) => !x.initiatives.some((i) => initiativeIds.includes(i.id))))
+      needs.push({ label: `المبادرات: اختاروا مبادرة من برنامج «${p.name}»`, field: "initiativeIds" });
     if (!values.requestTypeId)
       needs.push({ label: "نوع الطلب: لم يُختر بعد", field: "requestTypeId" });
+    else if (requestType?.requiresDetail && !values.requestTypeDetail?.trim())
+      needs.push({ label: `نوع الطلب: اكتبوا ما تطلبونه في «${requestType.name}»`, field: "requestTypeDetail" });
+    for (const g of goals.filter((x) => x.goal.trim() && !x.measure.trim()))
+      needs.push({ label: `الأهداف: اكتبوا مؤشر القياس للهدف «${g.goal.trim()}»`, field: "goals" });
+    for (const g of groups.filter((x) => x.name.trim() && !x.count))
+      needs.push({ label: `الفئات المستهدفة: اكتبوا العدد المستهدف لفئة «${g.name.trim()}»`, field: "expectedBeneficiaries" });
     for (const name of [
       ...REQUIRED_GENERAL_FIELDS,
       "estimatedBudget",
@@ -516,7 +564,7 @@ export function RequestWizard({
             <span className="mt-1 block whitespace-pre-line text-ink">
               <span className="font-bold">
                 ملاحظات المشرف
-                {returnedAt ? ` (${formatHijri(returnedAt)})` : ""}:{" "}
+                {returnedAt ? ` (${formatHijriDateTime(returnedAt)})` : ""}:{" "}
               </span>
               {returnNote}
             </span>
@@ -530,11 +578,7 @@ export function RequestWizard({
       {failure ? (
         <Alert
           tone="danger"
-          title={
-            missing.length
-              ? "لم يُرسل الطلب بعد. أكملوا ما يلي ثم أعيدوا الإرسال:"
-              : failure
-          }
+          title={failure}
           className="text-base"
         >
           {missing.length ? (
@@ -660,8 +704,10 @@ export function RequestWizard({
             ref={formRef}
             noValidate
             onSubmit={(e) => e.preventDefault()}
-            onInput={() => {
+            onInput={(e) => {
               dirty.current = true;
+              const name = (e.target as HTMLInputElement).name;
+              if (name) clearFieldErrors(name);
             }}
             onBlur={onFieldLeft}
           >
@@ -692,26 +738,98 @@ export function RequestWizard({
                   className={cn(FIELD_INPUT, "h-11")}
                 />
               </FormField>
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                <ChoiceField
-                  id="f-trackId"
-                  name="trackId"
-                  label="المسار المستهدف *"
-                  hint="المجال الذي يخدمه مشروعكم."
-                  options={tracks}
-                  defaultValue={defaults.trackId}
-                  error={err("trackId")}
+              <SelectField
+                id="f-trackId"
+                name="trackId"
+                label="المسار المستهدف *"
+                hint="المجال الذي يخدمه مشروعكم، من تصنيف المستوى (ب) للوحدة الإشرافية."
+                options={tracks}
+                value={trackId}
+                onChange={changeTrack}
+                error={err("trackId")}
+              />
+              {/* What is sent: one «programIds» per programme, the main one first, and the initiatives in order. */}
+              <input type="hidden" name="scopeSent" value="1" />
+              {chosenPrograms.map((p) => (
+                <input key={p.id} type="hidden" name="programIds" value={p.id} />
+              ))}
+              {chosenInitiatives.map((iid) => (
+                <input key={iid} type="hidden" name="initiativeIds" value={iid} />
+              ))}
+              {track ? (
+                <CheckList
+                  id="f-programId"
+                  label="البرامج *"
+                  hint="اختاروا برنامجًا أو أكثر من برامج رئاسة الشؤون الدينية يندرج تحتها مشروعكم؛ تظهر مبادرات كل برنامج تختارونه تحته."
+                  options={trackPrograms.map((p) => ({ value: p.id, label: p.name, number: p.number }))}
+                  values={trackPrograms.map((p) => p.id).filter((pid) => programIds.includes(pid))}
+                  onChange={changePrograms}
+                  error={err("programId")}
+                  empty="لا توجد برامج متاحة في هذا المسار."
                 />
-                <ChoiceField
-                  id="f-requestTypeId"
-                  name="requestTypeId"
-                  label="نوع الطلب *"
-                  hint="ماذا تطلبون من الوحدة الإشرافية؟"
-                  options={requestTypes}
-                  defaultValue={defaults.requestTypeId}
-                  error={err("requestTypeId")}
+              ) : (
+                <SelectField
+                  id="f-programId"
+                  name="programPlaceholder"
+                  label="البرامج *"
+                  hint="يُرجى اختيار المسار المستهدف أولًا."
+                  options={[]}
+                  value=""
+                  onChange={() => undefined}
+                  disabled
+                  placeholder="يُرجى اختيار المسار المستهدف أولًا"
                 />
-              </div>
+              )}
+              {chosenPrograms.map((p, index) => (
+                <div key={p.id} className="rounded-lg border border-line bg-surface-muted/50 p-4">
+                  <CheckList
+                    id={index === 0 ? "f-initiativeIds" : `f-initiativeIds-${p.id}`}
+                    label={`مبادرات برنامج «${p.name}» *`}
+                    hint="اختاروا مبادرة واحدة أو أكثر من مبادرات هذا البرنامج يخدمها مشروعكم."
+                    options={p.initiatives.map((i) => ({ value: i.id, label: i.name, number: i.number }))}
+                    values={p.initiatives.map((i) => i.id).filter((iid) => initiativeIds.includes(iid))}
+                    onChange={(next) => changeInitiatives(p, next)}
+                    error={index === 0 ? err("initiativeIds") : undefined}
+                    empty="لا توجد مبادرات متاحة في هذا البرنامج."
+                  />
+                </div>
+              ))}
+            </section>
+
+            <section
+              hidden={current.key !== "details"}
+              className="flex flex-col gap-6"
+            >
+              <SelectField
+                id="f-requestTypeId"
+                name="requestTypeId"
+                label="نوع الطلب *"
+                hint="ماذا تطلبون من الوحدة الإشرافية؟"
+                options={requestTypes}
+                value={requestTypeId}
+                onChange={(next) => {
+                  touch("requestTypeId", "requestTypeDetail");
+                  setRequestTypeId(next);
+                }}
+                error={err("requestTypeId")}
+              />
+              {requestType?.requiresDetail ? (
+                <FormField
+                  id="f-requestTypeDetail"
+                  label="اكتبوا نوع الطلب الذي تريدونه *"
+                  hint="بإيجاز. مثال: طلب تمديد فترة تنفيذ مشروع قائم."
+                  error={err("requestTypeDetail")}
+                >
+                  <input
+                    id="f-requestTypeDetail"
+                    name="requestTypeDetail"
+                    defaultValue={defaults.requestTypeDetail}
+                    maxLength={REQUEST_LIMITS.requestTypeDetail}
+                    aria-invalid={Boolean(err("requestTypeDetail"))}
+                    className={cn(FIELD_INPUT, "h-11")}
+                  />
+                </FormField>
+              ) : null}
               <FormField
                 id="f-description"
                 label={`${GENERAL_FIELD_LABELS.description} *`}
@@ -728,44 +846,28 @@ export function RequestWizard({
                   className={cn(FIELD_INPUT, "py-2.5 leading-relaxed")}
                 />
               </FormField>
-              <FormField
+              <GoalsField
                 id="f-goals"
                 label={`${GENERAL_FIELD_LABELS.goals} *`}
-                hint="ماذا تريدون أن تحققوا؟ مثال: تحفيظ جزأين لكل مستفيد مواظب، وتأهيل ٤٠ معلمًا متطوعًا."
+                goals={goals}
+                onChange={(next) => {
+                  touch("goals");
+                  setGoals(next);
+                }}
                 error={err("goals")}
-              >
-                <textarea
-                  id="f-goals"
-                  name="goals"
-                  rows={4}
-                  defaultValue={defaults.goals}
-                  maxLength={REQUEST_LIMITS.goals}
-                  aria-invalid={Boolean(err("goals"))}
-                  className={cn(FIELD_INPUT, "py-2.5 leading-relaxed")}
-                />
-              </FormField>
-            </section>
-
-            <section
-              hidden={current.key !== "details"}
-              className="flex flex-col gap-6"
-            >
-              <FormField
+              />
+              <input type="hidden" name="goals" value={goalsText} />
+              <TargetGroupsField
                 id="f-expectedBeneficiaries"
                 label={`${GENERAL_FIELD_LABELS.expectedBeneficiaries} *`}
-                hint="من يستفيد من المشروع؟ اكتبوا كل فئة في سطر. مثال: العاملون والعاملات في قطاع الحج والعمرة."
+                groups={groups}
+                onChange={(next) => {
+                  touch("expectedBeneficiaries");
+                  setGroups(next);
+                }}
                 error={err("expectedBeneficiaries")}
-              >
-                <textarea
-                  id="f-expectedBeneficiaries"
-                  name="expectedBeneficiaries"
-                  rows={4}
-                  defaultValue={defaults.expectedBeneficiaries}
-                  maxLength={REQUEST_LIMITS.beneficiaries}
-                  aria-invalid={Boolean(err("expectedBeneficiaries"))}
-                  className={cn(FIELD_INPUT, "py-2.5 leading-relaxed")}
-                />
-              </FormField>
+              />
+              <input type="hidden" name="expectedBeneficiaries" value={groupsText} />
               <div className="max-w-md">
                 <FormField
                   id="f-estimatedBudget"
@@ -791,11 +893,11 @@ export function RequestWizard({
                   hint="متى يبدأ التنفيذ؟ اليوم أو بعده."
                   error={err("startDate")}
                 >
-                  <DateField
+                  <HijriDateInput
                     id="f-startDate"
                     name="startDate"
                     value={startDate}
-                    onChange={setStartDate}
+                    onChange={changeStartDate}
                     min={today}
                     invalid={Boolean(err("startDate"))}
                   />
@@ -803,15 +905,18 @@ export function RequestWizard({
                 <FormField
                   id="f-endDate"
                   label={`${GENERAL_FIELD_LABELS.endDate} *`}
-                  hint="متى ينتهي؟ لا يسبق تاريخ البداية."
+                  hint="متى ينتهي؟ يُختار بعد تاريخ البداية، ولا يسبقه."
                   error={err("endDate")}
                 >
-                  <DateField
+                  <HijriDateInput
                     id="f-endDate"
                     name="endDate"
                     value={endDate}
-                    onChange={setEndDate}
+                    onChange={changeEndDate}
                     min={startDate || today}
+                    max={latestEnd}
+                    disabled={!startDate}
+                    placeholder={startDate ? undefined : "يُرجى اختيار تاريخ البداية أولًا"}
                     invalid={Boolean(err("endDate"))}
                   />
                 </FormField>
@@ -920,8 +1025,26 @@ export function RequestWizard({
                 <ReviewRow label="المسار المستهدف" missing={!values.trackId}>
                   {nameOf(tracks, values.trackId)}
                 </ReviewRow>
+                <ReviewRow label="البرامج والمبادرات" missing={chosenPrograms.length === 0}>
+                  <ProgramList
+                    programs={chosenPrograms.map((p) => ({
+                      id: p.id,
+                      number: p.number,
+                      name: p.name,
+                      initiatives: p.initiatives.filter((i) => initiativeIds.includes(i.id)),
+                    }))}
+                  />
+                </ReviewRow>
+              </ReviewBlock>
+
+              <ReviewBlock
+                title="التفاصيل والموعد"
+                onEdit={() => void goTo(indexOf("details"))}
+                disabled={Boolean(busy)}
+              >
                 <ReviewRow label="نوع الطلب" missing={!values.requestTypeId}>
                   {nameOf(requestTypes, values.requestTypeId)}
+                  {requestType?.requiresDetail && values.requestTypeDetail?.trim() ? `: ${values.requestTypeDetail.trim()}` : ""}
                 </ReviewRow>
                 <ReviewRow
                   label={GENERAL_FIELD_LABELS.description}
@@ -935,22 +1058,13 @@ export function RequestWizard({
                   label={GENERAL_FIELD_LABELS.goals}
                   missing={!values.goals?.trim()}
                 >
-                  <span className="whitespace-pre-line">{values.goals}</span>
+                  <GoalsTable goals={goals} />
                 </ReviewRow>
-              </ReviewBlock>
-
-              <ReviewBlock
-                title="التفاصيل والموعد"
-                onEdit={() => void goTo(indexOf("details"))}
-                disabled={Boolean(busy)}
-              >
                 <ReviewRow
                   label={GENERAL_FIELD_LABELS.expectedBeneficiaries}
                   missing={!values.expectedBeneficiaries?.trim()}
                 >
-                  <span className="whitespace-pre-line">
-                    {values.expectedBeneficiaries}
-                  </span>
+                  <TargetGroupsTable value={groupsText} />
                 </ReviewRow>
                 <ReviewRow
                   label={GENERAL_FIELD_LABELS.estimatedBudget}

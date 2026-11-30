@@ -12,10 +12,13 @@ import { RefNumber } from "@/components/ui/ref-number";
 import { Panel, PanelHeader, StatusText } from "@/components/ui/surface";
 import { statusHelp } from "@/lib/association-status";
 import { cn } from "@/lib/cn";
-import { formatGregorian, formatHijri, formatNumber, toArabicDigits } from "@/lib/format";
+import { formatHijri, formatHijriDateTime, formatNumber, toArabicDigits } from "@/lib/format";
+import { requestTypeLabel } from "@/lib/requests";
 import { acceptAttribute } from "@/lib/uploads";
 import { workingDaysBetween } from "@/lib/working-days";
 import type { RequestDetail } from "@/server/services/requests/read";
+import { GoalsTable, TargetGroupsTable } from "@/components/requests/structured-lists";
+import { ProgramList } from "@/components/requests/program-list";
 import { FileRow } from "./files";
 import { AssociationMessages } from "./messages";
 import { BackLink, NextStep } from "./parts";
@@ -49,12 +52,7 @@ function Pair({ label, children, wide }: { label: string; children: ReactNode; w
 const empty = <span className="text-ink-subtle">لم يُكتب بعد</span>;
 
 function dateValue(d: Date | null) {
-  if (!d) return empty;
-  return (
-    <span className="inline-flex flex-wrap items-baseline gap-x-2">
-      {formatHijri(d)} <span className="text-sm text-ink-muted">{formatGregorian(d)}</span>
-    </span>
-  );
+  return d ? formatHijri(d) : empty;
 }
 
 function fieldValue(type: string | null, value: string | null): ReactNode {
@@ -70,7 +68,7 @@ function Note({ title, date, tone, children }: { title: string; date?: Date | nu
     <div className={cn("mt-4 rounded-lg border-s-4 px-4 py-3", rule)}>
       <p className="flex flex-wrap items-baseline justify-between gap-2 text-sm font-bold text-ink">
         {title}
-        {date ? <span className="font-normal text-ink-muted">{formatHijri(date)}</span> : null}
+        {date ? <span className="font-normal text-ink-muted">{formatHijriDateTime(date)}</span> : null}
       </p>
       <p className="mt-1 whitespace-pre-line text-base leading-relaxed text-ink">{children}</p>
     </div>
@@ -108,11 +106,11 @@ export function AssociationRequestView({
   const editLabel = r.status.key === "RETURNED" ? "تعديل الطلب وإعادة إرساله" : "إكمال الطلب وإرساله";
 
   const facts: { label: string; value: ReactNode; icon: ReactNode }[] = [
-    { label: "تاريخ الإرسال", value: r.submittedAt ? formatHijri(r.submittedAt) : "لم يُرسل بعد", icon: <CalendarDays strokeWidth={1.75} /> },
-    { label: "آخر تحديث", value: formatHijri(r.updatedAt), icon: <RefreshCw strokeWidth={1.75} /> },
+    { label: "تاريخ الإرسال", value: r.submittedAt ? formatHijriDateTime(r.submittedAt) : "لم يُرسل بعد", icon: <CalendarDays strokeWidth={1.75} /> },
+    { label: "آخر تحديث", value: formatHijriDateTime(r.updatedAt), icon: <RefreshCw strokeWidth={1.75} /> },
     { label: "الخطوة التالية", value: <NextStep statusKey={r.status.key} />, icon: <ListChecks strokeWidth={1.75} /> },
     r.decidedAt
-      ? { label: "تاريخ القرار", value: formatHijri(r.decidedAt), icon: <CircleCheck strokeWidth={1.75} /> }
+      ? { label: "تاريخ القرار", value: formatHijriDateTime(r.decidedAt), icon: <CircleCheck strokeWidth={1.75} /> }
       : {
           label: "مدة المراجعة",
           value: timing ?? `${DAYS(slaDays)} بعد ${r.status.key === "RETURNED" ? "إعادة الإرسال" : "الإرسال"}`,
@@ -134,7 +132,7 @@ export function AssociationRequestView({
           </span>
         }
         title={r.title || "طلب بلا عنوان"}
-        lead={[r.track?.name, r.requestType?.name].filter(Boolean).join(" · ") || undefined}
+        lead={[r.track?.name, requestTypeLabel(r.requestType, r.requestTypeDetail)].filter(Boolean).join(" · ") || undefined}
         actions={
           <>
             <StatusText tone={r.status.tone} className="px-3 py-1.5 text-base">
@@ -174,7 +172,7 @@ export function AssociationRequestView({
         <div className="mb-4 hidden print:block">
           <p>{r.referenceNo ? <RefNumber value={r.referenceNo} /> : "مسودة"} · {r.status.name}</p>
           <h1 className="text-2xl font-bold">{r.title || "طلب بلا عنوان"}</h1>
-          <p>{[r.track?.name, r.requestType?.name].filter(Boolean).join(" · ")}</p>
+          <p>{[r.track?.name, requestTypeLabel(r.requestType, r.requestTypeDetail)].filter(Boolean).join(" · ")}</p>
         </div>
 
         <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_21rem]">
@@ -193,6 +191,7 @@ export function AssociationRequestView({
                     {decision.note}
                   </Note>
                 ) : null}
+                {r.scopeAdjustment ? <ScopeAdjustmentNote approved={r.status.key === "APPROVED"} before={r.scopeAdjustment.before} after={r.scopeAdjustment.after} /> : null}
                 {missing.length ? (
                   <div className="mt-4 rounded-lg border-s-4 border-st-bad bg-st-bad-soft px-4 py-3">
                     <p className="flex items-center gap-2 text-sm font-bold text-ink">
@@ -243,16 +242,19 @@ export function AssociationRequestView({
               <PanelHeader icon={<ListChecks strokeWidth={1.75} />} title="بيانات الطلب" />
               <dl className="grid grid-cols-1 gap-x-8 gap-y-5 px-6 pb-6 sm:grid-cols-2">
                 <Pair label="المسار المستهدف">{r.track?.name ?? empty}</Pair>
-                <Pair label="نوع الطلب">{r.requestType?.name ?? empty}</Pair>
+                <Pair label="نوع الطلب">{requestTypeLabel(r.requestType, r.requestTypeDetail) ?? empty}</Pair>
+                <Pair label={r.programs.length > 1 ? "البرامج والمبادرات" : "البرنامج والمبادرات"} wide>
+                  {r.programs.length ? <ProgramList programs={r.programs} /> : empty}
+                </Pair>
                 <Pair label="وصف المشروع" wide>
                   {r.description ? <span className="whitespace-pre-line">{r.description}</span> : empty}
                 </Pair>
                 <Pair label="الأهداف والمخرجات المتوقعة" wide>
-                  {r.goals ? <span className="whitespace-pre-line">{r.goals}</span> : empty}
+                  <GoalsTable value={r.goals} />
                 </Pair>
                 {r.targetAudience ? <Pair label="الفئة المستهدفة">{r.targetAudience}</Pair> : null}
                 {r.location ? <Pair label="مكان التنفيذ">{r.location}</Pair> : null}
-                <Pair label="الفئات المستهدفة" wide>{r.expectedBeneficiaries ? <span className="whitespace-pre-line">{r.expectedBeneficiaries}</span> : empty}</Pair>
+                <Pair label="الفئات المستهدفة" wide><TargetGroupsTable value={r.expectedBeneficiaries} /></Pair>
                 <Pair label="الميزانية التقديرية">{r.estimatedBudget !== null ? `${formatNumber(r.estimatedBudget)} ر.س` : empty}</Pair>
                 <Pair label="تاريخ البداية">{dateValue(r.startDate)}</Pair>
                 <Pair label="تاريخ النهاية">{dateValue(r.endDate)}</Pair>
@@ -367,5 +369,69 @@ export function AssociationRequestView({
         </div>
       </PageBody>
     </>
+  );
+}
+
+type ScopeSide = { program: { number: number; name: string } | null; programs?: { number: number; name: string }[]; initiatives: { number: number; name: string; program?: number }[] };
+
+function ScopeSideList({ title, side }: { title: string; side: ScopeSide }) {
+  const programs = side.programs ?? (side.program ? [side.program] : []);
+  return (
+    <div className="min-w-0 rounded-md border border-line bg-surface px-4 py-3">
+      <p className="mb-2 text-sm font-bold text-ink-muted">{title}</p>
+      {programs.length ? (
+        <ul className="flex flex-col gap-2">
+          {programs.map((p) => {
+            // Older records keep no programme per initiative; they had one programme only.
+            const own = side.initiatives.filter((i) => (i.program === undefined ? programs.length === 1 : i.program === p.number));
+            return (
+              <li key={p.number}>
+                <p className="font-semibold text-ink">
+                  <span className="t-figure me-1 text-ink-muted">{toArabicDigits(p.number)}.</span>
+                  {p.name}
+                </p>
+                {own.length ? (
+                  <ul className="mt-0.5 flex flex-col gap-0.5 border-s-2 border-line ps-3 text-[0.9375rem] text-ink">
+                    {own.map((i) => (
+                      <li key={i.number}>
+                        <span className="t-figure me-1 text-ink-muted">{toArabicDigits(i.number)}.</span>
+                        {i.name}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-sm text-ink-muted">غير مصنّف</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The unit placed the decided request under other programmes or initiatives than the association
+ * chose (owner's review, 2026-11-12): what it chose beside what was decided. Names only; the staff's
+ * reasons stay internal.
+ */
+function ScopeAdjustmentNote({ approved, before, after }: { approved: boolean; before: ScopeSide; after: ScopeSide }) {
+  return (
+    <div className="mt-4 rounded-lg border-s-4 border-st-info bg-st-info-soft px-4 py-3">
+      <p className="flex items-center gap-2 text-sm font-bold text-ink">
+        <RefreshCw aria-hidden="true" strokeWidth={1.75} className="size-4 text-st-info" />
+        {approved ? "اعتُمد طلبكم مع تعديل في البرنامج أو المبادرات" : "عدّلت الوحدة الإشرافية برنامج طلبكم أو مبادراته"}
+      </p>
+      <p className="mt-1 text-base text-ink">
+        {approved
+          ? "رأت الوحدة الإشرافية أن طلبكم يندرج تحت برنامج أو مبادرات غير التي اخترتموها، فاعتمدته على ما يلي:"
+          : "صنّفت الوحدة الإشرافية طلبكم تحت برنامج أو مبادرات غير التي اخترتموها، على ما يلي:"}
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <ScopeSideList title="ما اخترتموه" side={before} />
+        <ScopeSideList title={approved ? "ما اعتُمد" : "بعد التعديل"} side={after} />
+      </div>
+    </div>
   );
 }

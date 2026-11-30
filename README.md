@@ -1,4 +1,4 @@
-# Rifada (رفادة)
+# الوحدة الإشرافية على المنظمات غير الربحية
 
 Technical supervision portal for the supervision unit over non-profit organizations serving
 visitors of the Two Holy Mosques. Associations submit programmes and projects under the
@@ -10,7 +10,7 @@ interface is Arabic only, right to left.
 
 ## ملخص بالعربية
 
-«رفادة» منصة إشرافية فنية للوحدة الإشرافية على المنظمات غير الربحية بالحرمين الشريفين: تقدّم
+منصة إشرافية فنية للوحدة الإشرافية على المنظمات غير الربحية بالحرمين الشريفين: تقدّم
 الجمعيات طلبات برامجها ومشروعاتها ضمن البرامج السبعة، ويراجعها المشرفون، ويتابع مدير الوحدة سير
 العمل كله. الواجهة عربية بالكامل ومن اليمين إلى اليسار. المستودع منشور للاطلاع فقط، وجميع الحقوق
 محفوظة، ولا يمنح أي ترخيص للاستخدام أو النسخ أو التعديل أو التوزيع.
@@ -28,7 +28,7 @@ Details: [docs/ROADMAP.md](docs/ROADMAP.md) (plan and open items before producti
 [docs/DECISIONS.md](docs/DECISIONS.md) (why things are the way they are),
 [docs/PERMISSIONS.md](docs/PERMISSIONS.md) (who can do what), [docs/DESIGN.md](docs/DESIGN.md)
 (design system), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ONBOARDING.md](docs/ONBOARDING.md),
-[docs/GLOSSARY.md](docs/GLOSSARY.md).
+[docs/GLOSSARY.md](docs/GLOSSARY.md). **Production deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).**
 
 ## Stack
 

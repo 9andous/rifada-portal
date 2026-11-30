@@ -43,8 +43,7 @@ export const NAV: Record<Role, NavItem[]> = {
   ],
   SUPERVISOR: [
     { label: "الرئيسية", href: "/supervisor", icon: "home" },
-    { label: "قائمة أعمالي", href: "/supervisor/queue", icon: "queue" },
-    { label: "الطلبات", href: "/supervisor/requests", icon: "inbox" },
+    { label: "قائمة الطلبات", href: "/supervisor/requests", icon: "inbox" },
     { label: "الجمعيات", icon: "building" },
     { label: "الأدلة والنماذج", href: "/supervisor/templates", icon: "templates" },
     { label: "التقارير", icon: "chart" },
@@ -63,7 +62,7 @@ export const HELP_HREF: Partial<Record<Role, string>> = {
   ASSOCIATION_OFFICER: "/association/help",
 };
 
-/** «التحقق من وثيقة» (D-122), in the user menu of the staff: the public page, outside the role areas. */
+/** «التحقق من وثيقة» (D-122, D-137), a gold button on the staff's navigation bar: the public page, outside the role areas. */
 export const VERIFY_HREF: Partial<Record<Role, string>> = {
   SUPER_ADMIN: "/verify",
   UNIT_MANAGER: "/verify",
@@ -73,7 +72,6 @@ export const VERIFY_HREF: Partial<Record<Role, string>> = {
 /** The gold call-to-action at the end of the navigation bar, per role. */
 export const NAV_CTA: Partial<Record<Role, NavItem>> = {
   SUPER_ADMIN: { label: "إضافة مستخدم", href: "/admin/users/new", icon: "addUser" },
-  SUPERVISOR: { label: "قائمة أعمالي", href: "/supervisor/queue", icon: "queue" },
   ASSOCIATION_OFFICER: { label: "تقديم طلب جديد", href: "/association/requests/new", icon: "newRequest" },
 };
 

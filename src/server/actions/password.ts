@@ -1,5 +1,6 @@
 "use server";
 
+import { toWesternDigits } from "@/lib/validation/admin";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { APIError } from "better-auth/api";
@@ -13,18 +14,18 @@ import {
 import { auth } from "@/server/auth/auth";
 import { homeFor, requireUser } from "@/server/auth/session";
 import { db } from "@/server/db";
+import { clientIp } from "@/server/http/client-ip";
 import { audit } from "@/server/services/audit";
 import { rateLimit } from "@/server/services/rate-limit";
 
 export type FormState = { ok?: boolean; message?: string; errors?: FieldErrors };
 
 async function clientKey(): Promise<string> {
-  const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "local";
+  return clientIp(await headers());
 }
 
 const GENERIC_RESET_MESSAGE =
-  "إن كان اسم المستخدم مسجلًا ولديه بريد إلكتروني معتمد فستصله رسالة تتضمن رابط إعادة التعيين خلال دقائق.";
+  "إن كان الحساب مسجلًا ولديه بريد إلكتروني معتمد فستصله رسالة تتضمن رابط إعادة التعيين خلال دقائق.";
 
 export async function requestPasswordResetAction(_: FormState, formData: FormData): Promise<FormState> {
   const parsed = forgotPasswordSchema.safeParse({ username: formData.get("username") });
@@ -34,8 +35,10 @@ export async function requestPasswordResetAction(_: FormState, formData: FormDat
     return { message: "تجاوزت عدد المحاولات المسموح بها. انتظر بضع دقائق ثم حاول مرة أخرى." };
   }
 
+  // Associations sign in with their licence number (D-154); others with their username; an email still works.
+  const login = toWesternDigits(parsed.data.username).toLowerCase();
   const user = await db.user.findUnique({
-    where: { username: parsed.data.username.toLowerCase() },
+    where: login.includes("@") ? { email: login } : { username: login },
     select: { id: true, email: true, isActive: true },
   });
   if (user?.isActive) {

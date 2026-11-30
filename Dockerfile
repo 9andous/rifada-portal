@@ -1,4 +1,4 @@
-# Local/demo image. Production hardening is deferred (see docs/DECISIONS.md).
+# Production image; see docs/DEPLOYMENT.md. Build from a clean clone, never a working copy.
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json prisma.config.ts ./
@@ -19,6 +19,8 @@ RUN npx prisma generate && npm run build
 FROM node:24-bookworm-slim AS run
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=build /app ./
+COPY --from=build --chown=node:node /app ./
+# Unprivileged runtime; a mounted STORAGE_DIR must be writable by uid 1000.
+USER node
 EXPOSE 3000
-CMD ["sh", "-c", "npx prisma migrate deploy && npm run start"]
+CMD ["sh", "-c", "npx prisma migrate deploy && exec npm run start"]

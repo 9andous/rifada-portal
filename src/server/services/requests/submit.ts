@@ -7,7 +7,7 @@ import type { Actor } from "@/server/authz/scope";
 import { db } from "@/server/db";
 import { assertCan, refuse, type Refusal } from "@/server/services/admin/common";
 import { audit } from "@/server/services/audit";
-import { notify } from "@/server/services/notifications";
+import { notify, recordRequestAction } from "@/server/services/notifications";
 import { getSetting } from "@/server/settings/read";
 import { assignOnSubmission } from "./assignment";
 import { LIFECYCLE_BLOCKED, statusMap, transitionAllowed, WorkflowRefusal, type Tx } from "./common";
@@ -25,7 +25,7 @@ export type SubmitResult = { ok: true; referenceNo: string } | (Refusal & { miss
 export const ALREADY_SUBMITTED = "قُدِّم هذا الطلب مسبقًا، فلا يمكن تقديمه مرة أخرى الآن.";
 export const BLOCKED_MESSAGE = "لم يُقدَّم الطلب لأن بعض البيانات أو المرفقات ناقصة:";
 
-/** Next RF-<hijriYear>-<seq>: one atomic upsert on the year's counter row. */
+/** Next PRH-<hijriYear>-<seq>: one atomic upsert on the year's counter row. */
 export async function nextReference(tx: Tx, now: Date): Promise<string> {
   const year = hijriYear(now);
   const rows = await tx.$queryRaw<{ lastSeq: number }[]>`
@@ -52,32 +52,8 @@ export async function submitRequest(actor: Actor, id: string, now: Date = new Da
       const claimed = await tx.request.updateMany({ where: { id, associationId, statusId: from.id }, data: { updatedAt: now } });
       if (claimed.count !== 1) return refuse(ALREADY_SUBMITTED);
 
-      const request = await tx.request.findUniqueOrThrow({
-        where: { id },
-        include: {
-          association: { select: { isActive: true } },
-          track: { select: { name: true, archivedAt: true } },
-          requestType: { select: { name: true, isActive: true, archivedAt: true } },
-          attachments: { where: { ownerType: "REQUEST" }, select: { attachmentType: { select: { key: true } }, currentVersion: { select: { mime: true } } } },
-        },
-      });
-      // Initiative requirements no longer apply: the association chooses no initiative (D-123).
-      const requirements: RequirementSpec[] = [];
+      const { request, missing, requirements } = await completenessOf(tx, id, allowedGroups, now);
       const firstSubmission = request.referenceNo === null;
-      const missing = checkCompleteness({
-        general: request,
-        custom: parseCustomValues(request.customFields),
-        requirements,
-        files: request.attachments.filter((a) => a.currentVersion).map((a) => ({ typeKey: a.attachmentType?.key ?? null, mime: a.currentVersion!.mime })),
-        allowedGroups,
-        availability: {
-          associationActive: request.association.isActive,
-          track: request.track ? { name: request.track.name, available: !request.track.archivedAt } : null,
-          requestType: request.requestType ? { name: request.requestType.name, available: request.requestType.isActive && !request.requestType.archivedAt } : null,
-        },
-        firstSubmission,
-        today: riyadhDateString(now),
-      });
 
       await tx.completenessCheck.create({ data: { requestId: id, passed: missing.length === 0, missing, ranBy: "RULES", createdAt: now } });
       if (missing.length) {
@@ -121,8 +97,11 @@ export async function submitRequest(actor: Actor, id: string, now: Date = new Da
           requirementsSnapshot: requirements,
           // New to the supervisor again, so their dashboard flags it (D-127).
           reviewerOpenedAt: null,
+          // A returned request sent back shows as «بعد التعديل» to the unit while under review (D-130).
+          resubmittedAt: firstSubmission ? null : now,
         },
       });
+      await recordRequestAction(tx, actor.id, id);
       const supervisorId = await assignOnSubmission(tx, { ...request, referenceNo }, actor.id);
       if (!firstSubmission && supervisorId && supervisorId === request.assignedSupervisorId) {
         await notify(tx, [supervisorId], { type: "request.resubmitted", title: "أُعيد تقديم طلب بعد التعديل", body: `${referenceNo} — ${request.title}`, requestId: id }, actor.id);
@@ -144,4 +123,65 @@ export async function submitRequest(actor: Actor, id: string, now: Date = new Da
     if (error instanceof WorkflowRefusal) return refuse(error.message);
     throw error;
   }
+}
+
+/** The request as the completeness check reads it, and what it finds missing (nothing is written). */
+async function completenessOf(tx: Tx, id: string, allowedGroups: readonly string[], now: Date) {
+  const request = await tx.request.findUniqueOrThrow({
+    where: { id },
+    include: {
+      association: { select: { isActive: true } },
+      track: { select: { name: true, archivedAt: true } },
+      requestType: { select: { name: true, isActive: true, archivedAt: true, requiresDetail: true } },
+      program: { select: { name: true, isActive: true, archivedAt: true } },
+      initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { name: true, isActive: true, archivedAt: true, programId: true, program: { select: { name: true, isActive: true, archivedAt: true, tracks: { select: { trackId: true } } } } } } } },
+      attachments: { where: { ownerType: "REQUEST" }, select: { attachmentType: { select: { key: true } }, currentVersion: { select: { mime: true } } } },
+    },
+  });
+  // Initiative requirements no longer apply to new submissions (D-123), though the association chooses initiatives again (D-151).
+  const requirements: RequirementSpec[] = [];
+  const firstSubmission = request.referenceNo === null;
+  const missing = checkCompleteness({
+    general: request,
+    custom: parseCustomValues(request.customFields),
+    requirements,
+    files: request.attachments.filter((a) => a.currentVersion).map((a) => ({ typeKey: a.attachmentType?.key ?? null, mime: a.currentVersion!.mime })),
+    allowedGroups,
+    availability: {
+      associationActive: request.association.isActive,
+      track: request.track ? { name: request.track.name, available: !request.track.archivedAt } : null,
+      requestType: request.requestType
+        ? { name: request.requestType.name, available: request.requestType.isActive && !request.requestType.archivedAt, requiresDetail: request.requestType.requiresDetail }
+        : null,
+      requestTypeDetail: request.requestTypeDetail,
+      // The association's programme and initiatives (D-151).
+      program: request.program ? { name: request.program.name, available: request.program.isActive && !request.program.archivedAt } : null,
+      // Several programmes may be chosen (2026-11-12): each initiative's programme must be open and of the track.
+      initiatives: request.initiatives.map(({ initiative: i }) => ({
+        name: i.name,
+        available: i.isActive && !i.archivedAt && i.program.isActive && !i.program.archivedAt && i.program.tracks.some((t) => t.trackId === request.trackId),
+      })),
+      otherPrograms: [...new Map(request.initiatives.filter(({ initiative: i }) => i.programId !== request.programId).map(({ initiative: i }) => [i.programId, i.program])).values()].map((p) => ({
+        name: p.name,
+        available: p.isActive && !p.archivedAt && p.tracks.some((t) => t.trackId === request.trackId),
+      })),
+      mainProgramHasInitiative: request.initiatives.some(({ initiative: i }) => i.programId === request.programId),
+    },
+    firstSubmission,
+    today: riyadhDateString(now),
+  });
+  return { request, missing, requirements };
+}
+
+/**
+ * The completeness check without submitting, so the association's form can hold «التالي» until
+ * the step being left is complete. Read-only: nothing is recorded or audited.
+ */
+export async function checkRequestCompleteness(actor: Actor, id: string, now: Date = new Date()): Promise<MissingItem[] | null> {
+  assertCan(actor, "requests.editDraft");
+  if (!actor.associationId) return null;
+  const own = await db.request.findFirst({ where: { id, associationId: actor.associationId }, select: { id: true } });
+  if (!own) return null;
+  const allowedGroups = await getSetting("uploads.allowedGroups");
+  return (await completenessOf(db, id, allowedGroups, now)).missing;
 }

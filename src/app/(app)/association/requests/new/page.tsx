@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Ban, Inbox } from "lucide-react";
 import { BackLink } from "@/components/association/parts";
+import { FreshOnReturn } from "@/components/layout/fresh-on-return";
 import { RequestWizard } from "@/components/association/request-wizard";
 import { PageBody } from "@/components/layout/app-shell";
 import { PageBand } from "@/components/layout/page-band";
@@ -23,7 +24,7 @@ export const metadata: Metadata = { title: "تقديم طلب جديد" };
 export default async function NewRequestPage() {
   const user = await requireUser();
   if (!can(user.role, "requests.create")) return <ForbiddenPage />;
-  const [{ tracks, requestTypes, associationActive }, maxMb, allowedGroups] = await Promise.all([newRequestOptions(user), getSetting("uploads.maxFileMb"), getSetting("uploads.allowedGroups")]);
+  const [{ tracks, programs, requestTypes, associationActive }, maxMb, allowedGroups] = await Promise.all([newRequestOptions(user), getSetting("uploads.maxFileMb"), getSetting("uploads.allowedGroups")]);
 
   return (
     <>
@@ -40,6 +41,7 @@ export default async function NewRequestPage() {
         ) : tracks.length === 0 || requestTypes.length === 0 ? (
           <EmptyState icon={<Inbox strokeWidth={1.75} />} title="لا تُستقبل طلبات حاليًا" description="لم تُضبط المسارات أو أنواع الطلبات بعد. أعيدوا المحاولة لاحقًا أو تواصلوا مع الوحدة الإشرافية." />
         ) : (
+          <FreshOnReturn>
           <RequestWizard
             requestId={null}
             returned={false}
@@ -48,8 +50,9 @@ export default async function NewRequestPage() {
             canDiscard
             requestTitle=""
             tracks={tracks}
+            programs={programs}
             requestTypes={requestTypes}
-            defaults={{ trackId: "", requestTypeId: "", title: "", description: "", goals: "", expectedBeneficiaries: "", startDate: "", endDate: "", estimatedBudget: "", kpis: "", partners: "" }}
+            defaults={{ trackId: "", requestTypeId: "", requestTypeDetail: "", programIds: [], initiativeIds: [], title: "", description: "", goals: "", expectedBeneficiaries: "", startDate: "", endDate: "", estimatedBudget: "", kpis: "", partners: "" }}
             ownFiles={{
               requestId: "",
               requirementKey: "own",
@@ -63,6 +66,7 @@ export default async function NewRequestPage() {
               canRemove: true,
             }}
           />
+          </FreshOnReturn>
         )}
       </PageBody>
     </>

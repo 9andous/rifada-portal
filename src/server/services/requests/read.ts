@@ -9,6 +9,9 @@ import {
   parseCustomValues,
   parseRequirementSnapshot,
   type RequirementSpec,
+  recommendationDecision,
+  type Decision,
+  groupByProgram,
 } from "@/lib/requests";
 import { statusTone, SYSTEM_STATUS_KEYS, type SystemStatusKey } from "@/lib/workflow";
 import type { StatusTone } from "@/components/ui/surface";
@@ -19,15 +22,23 @@ import { db } from "@/server/db";
 import { PAGE_SIZE, assertCan, containsAny } from "@/server/services/admin/common";
 import { audit } from "@/server/services/audit";
 import { statusMap } from "./common";
-import { isDecider } from "./decisions";
+import { managerMayDecide } from "./decisions";
 import { canChangeScope } from "./review";
 
 // Request read paths (Phase 3). Every query starts from `scopeRequests` (drafts only for their own
 // association, D-079) and comments from `scopeComments` (internal notes never for officers). The
 // detail is shaped per role: the officer's version is built without any internal data.
 
-export type StatusView = { key: SystemStatusKey; name: string; tone: StatusTone };
+/** A system status, or «بعد التعديل»: what the unit sees for a resubmitted request under review (D-130). */
+export type StatusKey = SystemStatusKey | "RESUBMITTED";
+export type StatusView = { key: StatusKey; name: string; tone: StatusTone };
 const statusView = (s: { key: string; name: string; colorToken: string }): StatusView => ({ key: s.key as SystemStatusKey, name: s.name, tone: statusTone(s.colorToken) });
+
+export const RESUBMITTED_STATUS: StatusView = { key: "RESUBMITTED", name: "بعد التعديل", tone: "info" };
+/** Staff see a request the association sent back after edits as «بعد التعديل» while it is under review. */
+function unitStatus(actor: Actor, s: { key: string; name: string; colorToken: string }, resubmittedAt: Date | null): StatusView {
+  return actor.role !== "ASSOCIATION_OFFICER" && s.key === "UNDER_REVIEW" && resubmittedAt ? RESUBMITTED_STATUS : statusView(s);
+}
 
 // ---------------------------------------------------------------------------
 // Lists
@@ -50,7 +61,7 @@ export function parseRequestListParams(params: SearchParams, view: RequestListVi
   const association = firstParam(params, "association");
   return {
     ...parseListParams(params, REQUEST_SORTS, { sort: view === "mine" ? "updatedAt" : "submittedAt", dir: "desc" }),
-    status: enumParam(params, "status", SYSTEM_STATUS_KEYS),
+    status: enumParam(params, "status", [...SYSTEM_STATUS_KEYS, "RESUBMITTED"] as const),
     track: track && /^[a-z0-9]{8,40}$/.test(track) ? track : undefined,
     /** Classified requests only (D-123): the dashboards link here. */
     program: program && /^[a-z0-9]{8,40}$/.test(program) ? program : undefined,
@@ -90,12 +101,15 @@ const listSelect = {
   assignedSupervisorId: true,
   reviewStage: true,
   status: { select: { key: true, name: true, colorToken: true } },
-  track: { select: { id: true, number: true, name: true } },
+  track: { select: { id: true, number: true, name: true, supervisors: { where: { user: { isActive: true, role: "SUPERVISOR" } }, take: 1, select: { userId: true } } } },
   requestType: { select: { name: true } },
   program: { select: { id: true, number: true, name: true } },
   initiative: { select: { number: true, name: true } },
   association: { select: { name: true } },
   assignedSupervisor: { select: { name: true, isActive: true } },
+  evaluations: { orderBy: { createdAt: "desc" }, take: 1, select: { recommendation: true } },
+  resubmittedAt: true,
+  lastActivityAt: true,
 } satisfies Prisma.RequestSelect;
 
 export type RequestRow = {
@@ -115,20 +129,27 @@ export type RequestRow = {
   updatedAt: Date;
   slaDueAt: Date | null;
   overdue: boolean;
-  /** The viewer may return or reject it now (and approve it, when `approvable`). */
+  /** The viewer may return or reject it now (and approve it, when `approvable`, D-139, D-145). */
   decidable: boolean;
   /** The unit manager may give the final approval: the supervisor has evaluated it (D-116). */
   approvable: boolean;
   /** Staff only: under review and with the unit manager (D-116). */
   withManager: boolean;
+  /** Staff only, while it is with the unit manager: what the supervisor recommended (D-139). */
+  recommendation: Decision | null;
+  /** Something happened on it since the viewer last opened it: the row shows «جديد» (D-130). */
+  isNew: boolean;
 };
 
 export async function listRequests(actor: Actor, params: RequestListParams, view: RequestListView, now: Date = new Date()): Promise<Page<RequestRow>> {
   const base = await baseWhere(actor, view);
   const and: Prisma.RequestWhereInput[] = [base];
-  if (params.status) and.push({ status: { key: params.status } });
+  const staff = actor.role !== "ASSOCIATION_OFFICER";
+  if (params.status === "RESUBMITTED") and.push(staff ? { status: { key: "UNDER_REVIEW" }, resubmittedAt: { not: null } } : { id: { in: [] } });
+  else if (params.status === "UNDER_REVIEW" && staff) and.push({ status: { key: "UNDER_REVIEW" }, resubmittedAt: null });
+  else if (params.status) and.push({ status: { key: params.status } });
   if (params.track) and.push({ trackId: params.track });
-  if (params.program) and.push({ programId: params.program });
+  if (params.program) and.push({ OR: [{ programId: params.program }, { initiatives: { some: { initiative: { programId: params.program } } } }] });
   if (params.association) and.push({ associationId: params.association });
   // «غير مسند» counts open requests only, as the dashboards do (D-128).
   if (params.supervisor === "none") and.push({ assignedSupervisorId: null, status: { key: { in: [...OPEN_STATUS_KEYS] } } });
@@ -150,13 +171,14 @@ export async function listRequests(actor: Actor, params: RequestListParams, view
     { id: "asc" },
   ];
   const rows = await db.request.findMany({ where, orderBy, skip: win.skip, take: win.take, select: listSelect });
+  const seen = await seenMap(actor.id, rows.map((r) => r.id));
   const slaKeys: readonly string[] = SLA_STATUS_KEYS;
   const items = rows.map((r) => ({
     id: r.id,
     referenceNo: r.referenceNo,
     title: r.title,
-    status: statusView(r.status),
-    track: r.track,
+    status: unitStatus(actor, r.status, r.resubmittedAt),
+    track: r.track && { id: r.track.id, number: r.track.number, name: r.track.name },
     requestType: r.requestType?.name ?? null,
     program: r.program,
     initiative: r.initiative,
@@ -166,25 +188,48 @@ export async function listRequests(actor: Actor, params: RequestListParams, view
     updatedAt: r.updatedAt,
     slaDueAt: r.slaDueAt,
     overdue: Boolean(r.slaDueAt && slaKeys.includes(r.status.key) && r.slaDueAt < now),
-    decidable: r.status.key === "UNDER_REVIEW" && isDecider(actor, r.assignedSupervisorId) && (actor.role === "UNIT_MANAGER" || r.reviewStage === "SUPERVISOR"),
-    approvable: r.status.key === "UNDER_REVIEW" && actor.role === "UNIT_MANAGER" && isDecider(actor, r.assignedSupervisorId) && r.reviewStage === "MANAGER",
+    decidable: r.status.key === "UNDER_REVIEW" && (actor.role === "UNIT_MANAGER" ? managerMayDecide(r.reviewStage, r.track) : actor.role === "SUPERVISOR" && r.reviewStage === "SUPERVISOR" && actor.trackIds.includes(r.track?.id ?? "")),
+    approvable: r.status.key === "UNDER_REVIEW" && actor.role === "UNIT_MANAGER" && r.reviewStage === "MANAGER",
     withManager: actor.role !== "ASSOCIATION_OFFICER" && r.status.key === "UNDER_REVIEW" && r.reviewStage === "MANAGER",
+    recommendation: actor.role !== "ASSOCIATION_OFFICER" && r.status.key === "UNDER_REVIEW" && r.reviewStage === "MANAGER" && r.evaluations[0] ? recommendationDecision(r.evaluations[0].recommendation) : null,
+    isNew: isNewTo(seen, r),
   }));
   return { items, total, page: win.page, pageSize: PAGE_SIZE, pageCount: win.pageCount };
+}
+
+/** The viewer's last opening of each listed request (D-130). */
+async function seenMap(userId: string, requestIds: string[]): Promise<Map<string, Date>> {
+  if (requestIds.length === 0) return new Map();
+  const rows = await db.requestSeen.findMany({ where: { userId, requestId: { in: requestIds } }, select: { requestId: true, seenAt: true } });
+  return new Map(rows.map((r) => [r.requestId, r.seenAt]));
+}
+
+/** «جديد»: never opened by the viewer, or acted on since; a draft is the officer's own work. */
+function isNewTo(seen: Map<string, Date>, r: { id: string; lastActivityAt: Date; status: { key: string } }): boolean {
+  if (r.status.key === "DRAFT") return false;
+  const at = seen.get(r.id);
+  return !at || at < r.lastActivityAt;
 }
 
 /** Counts per status for the big status numbers (all statuses in order, zeros included). */
 export async function requestStatusCounts(actor: Actor, view: RequestListView): Promise<(StatusView & { count: number })[]> {
   const base = await baseWhere(actor, view);
-  const [statuses, grouped] = await Promise.all([
+  const staff = actor.role !== "ASSOCIATION_OFFICER";
+  const [statuses, grouped, resubmitted] = await Promise.all([
     db.requestStatus.findMany({ orderBy: { sortOrder: "asc" }, select: { id: true, key: true, name: true, colorToken: true } }),
     db.request.groupBy({ by: ["statusId"], where: base, _count: { _all: true } }),
+    staff ? db.request.count({ where: { AND: [base, { status: { key: "UNDER_REVIEW" }, resubmittedAt: { not: null } }] } }) : Promise.resolve(0),
   ]);
   const showDrafts = view === "mine";
   return statuses
     .filter((s) => (showDrafts || s.key !== "DRAFT") && s.key !== "COMPLETENESS_CHECK")
     .filter((s) => view !== "queue" || (OPEN_STATUS_KEYS as readonly string[]).includes(s.key))
-    .map((s) => ({ ...statusView(s), count: grouped.find((g) => g.statusId === s.id)?._count._all ?? 0 }));
+    .flatMap((s) => {
+      const count = grouped.find((g) => g.statusId === s.id)?._count._all ?? 0;
+      // The unit's own figure for requests sent back after edits, beside «قيد المراجعة» (D-130).
+      if (staff && s.key === "UNDER_REVIEW") return [{ ...statusView(s), count: count - resubmitted }, { ...RESUBMITTED_STATUS, count: resubmitted }];
+      return [{ ...statusView(s), count }];
+    });
 }
 
 /** Tracks and supervisors offered in the list filters, limited to the actor's scope. */
@@ -208,7 +253,9 @@ export type VersionView = { id: string; versionNo: number; fileName: string; siz
 export type FileView = { attachmentId: string; title: string; current: VersionView | null; versions: VersionView[] };
 export type RequirementRowView = RequirementSpec & { value: string | null; files: FileView[] };
 
-export type ScopeSnapshotView = { program: { number: number; name: string } | null; initiatives: { number: number; name: string }[] };
+// `programs`: every chosen programme, recorded since a request may cover several (2026-11-12); older
+// snapshots have the main programme only.
+export type ScopeSnapshotView = { program: { number: number; name: string } | null; programs?: { number: number; name: string }[]; initiatives: { number: number; name: string }[] };
 
 /** Staff only (D-116): who acts next, the supervisor's signed evaluations and scope changes. */
 export type ReviewView = {
@@ -218,6 +265,9 @@ export type ReviewView = {
     reviewer: string;
     criteria: CriterionResult[];
     note: string | null;
+    /** What the supervisor recommended, and why when returning or rejecting (D-139). */
+    recommendation: Decision;
+    reason: string | null;
     /** The electronic seal of the supervisor's signing (D-122). */
     seal: SealView | null;
     createdAt: Date;
@@ -227,6 +277,8 @@ export type ReviewView = {
   /** The unit manager's signed final approvals (D-117). */
   approvals: { id: string; manager: string; seal: (SealView & { verifyCode: string | null }) | null; createdAt: Date }[];
   scopeChanges: { id: string; actor: string; actorRole: string; before: ScopeSnapshotView; after: ScopeSnapshotView; note: string | null; createdAt: Date }[];
+  /** Who held the request and when it moved (D-146). A null actor is the automatic assignment. */
+  assignments: { id: string; from: string | null; to: string | null; actor: string | null; reason: string | null; createdAt: Date }[];
 };
 
 export type SealView = { serial: string };
@@ -240,7 +292,7 @@ export type CertificateView = {
   signers: { kind: "EVALUATION" | "APPROVAL"; name: string; serial: string; signedAt: Date }[];
 };
 
-export type TimelineEntry = { id: string; from: StatusView | null; to: StatusView; actor: string | null; note: string | null; createdAt: Date };
+export type TimelineEntry = { id: string; from: StatusView | null; to: StatusView; actor: string | null; /** Staff only (D-146). */ actorRole: Role | null; note: string | null; createdAt: Date };
 
 export type CommentView = {
   id: string;
@@ -257,10 +309,12 @@ export type RequestCapabilities = {
   canDiscard: boolean;
   /** The formal document: staff always; the association only once the request is approved (D-114). */
   canPrint: boolean;
-  /** Return or reject: the assigned supervisor before sending to the manager, the manager always. */
+  /** Return or reject: a supervisor of the track before evaluating (D-145); the unit manager after the recommendation or with no active supervisor (D-139). */
   canDecide: boolean;
-  /** «تقييم واعتماد»: the assigned supervisor, at the supervisor stage (D-116). */
+  /** The evaluation and recommendation: any supervisor of the track, at the supervisor stage (D-116, D-139, D-144). */
   canEvaluate: boolean;
+  /** The unit manager waits for the supervisor's recommendation (D-139). */
+  awaitsSupervisor: boolean;
   /** Final approval: the unit manager, once the supervisor has evaluated and signed (D-116). */
   canApprove: boolean;
   /** Change the programme and initiatives, never the content (D-116). */
@@ -330,13 +384,14 @@ export async function getRequestDetail(actor: Actor, id: string) {
           id: true,
           number: true,
           name: true,
-          programs: { orderBy: { program: { number: "asc" } }, select: { program: { select: { id: true, number: true, name: true, description: true, archivedAt: true } } } },
+          supervisors: { where: { user: { isActive: true, role: "SUPERVISOR" } }, take: 1, select: { userId: true } },
+          programs: { orderBy: { program: { number: "asc" } }, select: { program: { select: { id: true, number: true, name: true, archivedAt: true } } } },
         },
       },
-      requestType: { select: { id: true, name: true } },
+      requestType: { select: { id: true, name: true, requiresDetail: true } },
       program: { select: { id: true, number: true, name: true, isActive: true, archivedAt: true } },
       initiative: { select: { id: true, number: true, name: true, isActive: true, archivedAt: true } },
-      initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { id: true, number: true, name: true } } } },
+      initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { id: true, number: true, name: true, program: { select: { id: true, number: true, name: true } } } } } },
       association: { select: { id: true, name: true, isActive: true } },
       createdBy: { select: { name: true } },
       assignedSupervisor: { select: { id: true, name: true, username: true, isActive: true } },
@@ -377,7 +432,7 @@ export async function getRequestDetail(actor: Actor, id: string) {
         createdAt: true,
         fromStatus: { select: { key: true, name: true, colorToken: true } },
         toStatus: { select: { key: true, name: true, colorToken: true } },
-        actor: { select: { name: true } },
+        actor: { select: { name: true, role: true } },
       },
     }),
     db.completenessCheck.findFirst({ where: { requestId: id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], select: { passed: true, missing: true, ranBy: true, createdAt: true } }),
@@ -402,6 +457,7 @@ export async function getRequestDetail(actor: Actor, id: string) {
     from: h.fromStatus ? statusView(h.fromStatus) : null,
     to: statusView(h.toStatus),
     actor: h.actor?.name ?? null,
+    actorRole: isOfficer ? null : ((h.actor?.role as Role | undefined) ?? null),
     note: h.note,
     createdAt: h.createdAt,
   }));
@@ -423,10 +479,14 @@ export async function getRequestDetail(actor: Actor, id: string) {
     canEdit: isOfficer && editable && request.association.isActive && can(actor.role, "requests.editDraft"),
     canDiscard: isOfficer && statusKey === "DRAFT" && !submitted,
     canPrint: !isOfficer || statusKey === "APPROVED",
-    canDecide: statusKey === "UNDER_REVIEW" && isDecider(actor, request.assignedSupervisorId) && (actor.role === "UNIT_MANAGER" || request.reviewStage === "SUPERVISOR"),
-    canEvaluate: statusKey === "UNDER_REVIEW" && actor.role === "SUPERVISOR" && isDecider(actor, request.assignedSupervisorId) && request.reviewStage === "SUPERVISOR",
+    canDecide:
+      statusKey === "UNDER_REVIEW" &&
+      can(actor.role, "requests.review") &&
+      (actor.role === "UNIT_MANAGER" ? managerMayDecide(request.reviewStage, request.track) : actor.role === "SUPERVISOR" && request.reviewStage === "SUPERVISOR" && actor.trackIds.includes(request.track?.id ?? "")),
+    awaitsSupervisor: statusKey === "UNDER_REVIEW" && actor.role === "UNIT_MANAGER" && !managerMayDecide(request.reviewStage, request.track),
+    canEvaluate: statusKey === "UNDER_REVIEW" && actor.role === "SUPERVISOR" && can(actor.role, "requests.review") && actor.trackIds.includes(request.track?.id ?? "") && request.reviewStage === "SUPERVISOR",
     canApprove: statusKey === "UNDER_REVIEW" && actor.role === "UNIT_MANAGER" && can(actor.role, "requests.review") && request.reviewStage === "MANAGER",
-    canChangeScope: canChangeScope(actor, { statusKey, reviewStage: request.reviewStage, assignedSupervisorId: request.assignedSupervisorId }),
+    canChangeScope: canChangeScope(actor, { statusKey, reviewStage: request.reviewStage, trackId: request.track?.id ?? null }),
     // The evaluation exists exactly when the request waits for the manager (D-116).
     canEditEvaluation: statusKey === "UNDER_REVIEW" && actor.role === "UNIT_MANAGER" && can(actor.role, "requests.review") && request.reviewStage === "MANAGER",
     canReassign: open && submitted && can(actor.role, "requests.assign"),
@@ -439,11 +499,11 @@ export async function getRequestDetail(actor: Actor, id: string) {
   // The two-step review is the unit's own business: none of it reaches the association (D-116).
   let review: ReviewView | null = null;
   if (!isOfficer) {
-    const [evaluations, approvals, scopeChanges] = await Promise.all([
+    const [evaluations, approvals, scopeChanges, assignments] = await Promise.all([
       db.requestEvaluation.findMany({
         where: { requestId: id },
         orderBy: { createdAt: "asc" },
-        select: { id: true, criteria: true, note: true, seal: { select: { serial: true } }, createdAt: true, editedAt: true, reviewer: { select: { name: true } }, editedBy: { select: { name: true } } },
+        select: { id: true, criteria: true, note: true, recommendation: true, reason: true, seal: { select: { serial: true } }, createdAt: true, editedAt: true, reviewer: { select: { name: true } }, editedBy: { select: { name: true } } },
       }),
       db.requestApproval.findMany({
         where: { requestId: id },
@@ -455,6 +515,11 @@ export async function getRequestDetail(actor: Actor, id: string) {
         orderBy: { createdAt: "asc" },
         select: { id: true, before: true, after: true, note: true, createdAt: true, actor: { select: { name: true, role: true } } },
       }),
+      db.assignmentHistory.findMany({
+        where: { requestId: id },
+        orderBy: { createdAt: "asc" },
+        select: { id: true, reason: true, createdAt: true, fromUser: { select: { name: true } }, toUser: { select: { name: true } }, actor: { select: { name: true } } },
+      }),
     ]);
     review = {
       stage: request.reviewStage,
@@ -463,6 +528,8 @@ export async function getRequestDetail(actor: Actor, id: string) {
         reviewer: e.reviewer.name,
         criteria: (Array.isArray(e.criteria) ? e.criteria : []) as CriterionResult[],
         note: e.note,
+        recommendation: recommendationDecision(e.recommendation),
+        reason: e.reason,
         seal: e.seal,
         createdAt: e.createdAt,
         edited: e.editedAt && e.editedBy ? { by: e.editedBy.name, at: e.editedAt } : null,
@@ -477,10 +544,28 @@ export async function getRequestDetail(actor: Actor, id: string) {
         note: c.note,
         createdAt: c.createdAt,
       })),
+      assignments: assignments.map((a) => ({ id: a.id, from: a.fromUser?.name ?? null, to: a.toUser?.name ?? null, actor: a.actor?.name ?? null, reason: a.reason, createdAt: a.createdAt })),
     };
   }
 
-  // Staff see who holds the request; reassigning is done from the requests list (D-128).
+  // The association is told when the unit placed its decided request under other programmes or
+  // initiatives than it chose (owner's review, 2026-11-12): what it chose and what was decided, by
+  // name only (the staff's reasons stay internal). Changes made during the last review only.
+  let scopeAdjustment: { before: ScopeSnapshotView; after: ScopeSnapshotView } | null = null;
+  if (isOfficer && (statusKey === "APPROVED" || statusKey === "REJECTED" || statusKey === "RETURNED")) {
+    const since = request.resubmittedAt ?? request.submittedAt;
+    const changes = since
+      ? await db.requestScopeChange.findMany({ where: { requestId: id, createdAt: { gte: since } }, orderBy: { createdAt: "asc" }, select: { before: true, after: true } })
+      : [];
+    if (changes.length) {
+      const before = changes[0].before as ScopeSnapshotView;
+      const after = changes.at(-1)!.after as ScopeSnapshotView;
+      const key = (v: ScopeSnapshotView) => JSON.stringify([(v.programs ?? (v.program ? [v.program] : [])).map((p) => p.number), v.initiatives.map((i) => i.number)]);
+      if (key(before) !== key(after)) scopeAdjustment = { before, after };
+    }
+  }
+
+  // Staff see who holds the request; requests are not reassigned by hand (D-130).
   const assignment = isOfficer
     ? null
     : { supervisor: request.assignedSupervisor ? { id: request.assignedSupervisor.id, name: request.assignedSupervisor.name, isActive: request.assignedSupervisor.isActive } : null };
@@ -509,15 +594,22 @@ export async function getRequestDetail(actor: Actor, id: string) {
     estimatedBudget: request.estimatedBudget,
     kpis: request.kpis,
     partners: request.partners,
-    status: statusView(request.status),
+    status: unitStatus(actor, request.status, request.resubmittedAt),
     track: request.track ? { id: request.track.id, number: request.track.number, name: request.track.name } : null,
     requestType: request.requestType,
+    /** What the association wrote for a type that asks for it, such as «أخرى» (D-151). */
+    requestTypeDetail: request.requestTypeDetail,
     /** The programmes the track covers, for the staff to see where the request belongs (D-123). */
-    trackPrograms: isOfficer ? [] : (request.track?.programs ?? []).map((l) => l.program).filter((p) => !p.archivedAt).map((p) => ({ id: p.id, number: p.number, name: p.name, description: p.description })),
+    trackPrograms: isOfficer ? [] : (request.track?.programs ?? []).map((l) => l.program).filter((p) => !p.archivedAt).map((p) => ({ id: p.id, number: p.number, name: p.name })),
     program: request.program ? { id: request.program.id, number: request.program.number, name: request.program.name } : null,
     initiative: request.initiative ? { id: request.initiative.id, number: request.initiative.number, name: request.initiative.name } : null,
     /** Every chosen initiative, the main one first (D-115). */
-    initiatives: request.initiatives.map((l) => l.initiative),
+    initiatives: request.initiatives.map(({ initiative: { program: p, ...i } }) => ({ ...i, programId: p.id })),
+    /** Every chosen programme with its chosen initiatives, the main one first (owner's review, 2026-11-12). */
+    programs: groupByProgram(
+      request.program,
+      request.initiatives.map((l) => l.initiative),
+    ),
     association: { name: request.association.name },
     createdBy: request.createdBy.name,
     createdAt: request.createdAt,
@@ -533,6 +625,7 @@ export async function getRequestDetail(actor: Actor, id: string) {
     comments: commentViews,
     assignment,
     review,
+    scopeAdjustment,
     certificate,
     capabilities,
   };

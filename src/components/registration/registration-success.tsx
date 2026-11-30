@@ -3,7 +3,7 @@
 import { BookmarkCheck, Check, ClipboardCheck, Copy, House, KeyRound, Quote, SearchCheck } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { ARCH_INNER_PATH, ARCH_PATH } from "@/components/brand/arch";
 import { GeometricPattern } from "@/components/brand/geometric-pattern";
 import { buttonClasses } from "@/components/ui/button";
@@ -12,11 +12,26 @@ import { toArabicDigits } from "@/lib/format";
 const NEXT = [
   { icon: SearchCheck, title: "مراجعة الطلب", text: "تتحقق الوحدة الإشرافية من بيانات الجمعية وترخيصها." },
   { icon: ClipboardCheck, title: "القرار", text: "يُعتمد الطلب فيُفعَّل حساب الجمعية، أو يُعاد إليكم مع السبب." },
-  { icon: KeyRound, title: "الدخول إلى المنصة", text: "بعد الاعتماد تدخلون باسم المستخدم وكلمة المرور التي اخترتموها." },
+  { icon: KeyRound, title: "الدخول إلى المنصة", text: "بعد الاعتماد تدخلون برقم ترخيص الجمعية وكلمة مرور مؤقتة، وتُغيّرونها عند أول دخول." },
 ];
 
-/** Shown after a successful submission: the reference number and what happens next. */
-export function RegistrationSuccess({ referenceNo, vision }: { referenceNo: string; vision: string | null }) {
+/** Shown after a successful submission: the reference number to keep, the request as sent, and what happens next. */
+export function RegistrationSuccess({
+  referenceNo,
+  licenseNumber,
+  vision,
+  title = "أُرسل طلب تسجيل جمعيتكم بنجاح",
+  lead = "جزاكم الله خيرًا على حرصكم على خدمة قاصدي الحرمين الشريفين. تراجع الوحدة الإشرافية طلبكم، وهذا رقمه:",
+  children,
+}: {
+  referenceNo: string;
+  licenseNumber?: string;
+  vision: string | null;
+  title?: string;
+  lead?: string;
+  /** The request as sent. */
+  children?: ReactNode;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -47,16 +62,17 @@ export function RegistrationSuccess({ referenceNo, vision }: { referenceNo: stri
             </span>
           </div>
           <h1 id="done-title" className="relative mt-5 text-[1.875rem] font-bold">
-            استلمنا طلب تسجيل جمعيتكم
+            {title}
           </h1>
-          <p className="relative mx-auto mt-2 max-w-xl text-band-ink-muted">جزاكم الله خيرًا على حرصكم على خدمة قاصدي الحرمين الشريفين. احتفظوا برقم الطلب لمتابعة حالته.</p>
+          <p className="relative mx-auto mt-2 max-w-xl text-band-ink-muted">{lead}</p>
           <div className="relative mx-auto mt-7 inline-flex items-center gap-3 rounded-xl border border-white/15 bg-white/[0.08] px-5 py-3">
             <span className="text-sm text-band-ink-muted">رقم الطلب</span>
             <bdi dir="ltr" className="text-2xl font-bold tracking-wider text-band-gold">
               {referenceNo}
             </bdi>
-            <button type="button" onClick={copy} className="inline-flex size-9 items-center justify-center rounded-md hover:bg-white/10" aria-label="نسخ رقم الطلب">
+            <button type="button" onClick={copy} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-white/20 px-3 text-sm font-semibold hover:bg-white/10">
               {copied ? <Check aria-hidden="true" className="size-4" /> : <Copy aria-hidden="true" className="size-4" />}
+              {copied ? "نُسخ" : "نسخ الرقم"}
             </button>
           </div>
           <p className="relative mt-2 text-xs text-band-ink-muted" aria-live="polite">
@@ -65,13 +81,21 @@ export function RegistrationSuccess({ referenceNo, vision }: { referenceNo: stri
           <div className="relative mx-auto mt-4 flex max-w-xl flex-col items-center rounded-xl border border-band-gold/50 bg-band/80 px-6 py-4 text-center">
             <BookmarkCheck aria-hidden="true" className="size-5 text-band-gold" strokeWidth={1.75} />
             <p className="mt-1.5 text-sm leading-[1.85] text-band-ink">
-              <span className="block text-[0.9375rem] font-bold text-band-gold">احفظوا رقم الطلب</span>
-              تحتاجونه مع رقم ترخيص الجمعية لمتابعة حالة طلبكم في أي وقت من صفحة «متابعة طلب التسجيل». انسخوه أو دوّنوه قبل مغادرة هذه الصفحة.
+              <span className="block text-[0.9375rem] font-bold text-band-gold">انسخوا رقم الطلب واحفظوه</span>
+              تبحثون به عن طلبكم لاحقًا مع رقم ترخيص الجمعية
+              {licenseNumber ? (
+                <>
+                  {" "}
+                  (<bdi dir="ltr" className="font-semibold">{licenseNumber}</bdi>)
+                </>
+              ) : null}{" "}
+              من صفحة «متابعة طلب التسجيل». احفظوه قبل مغادرة هذه الصفحة.
             </p>
           </div>
         </div>
 
         <div className="px-6 py-8 sm:px-10">
+          {children ? <div className="mb-8 [&>div]:mt-0">{children}</div> : null}
           <h2 className="text-center text-lg font-bold text-brand-ink">ماذا بعد؟</h2>
           <ol className="mt-5 grid gap-4 md:grid-cols-3">
             {NEXT.map(({ icon: Icon, title, text }, i) => (

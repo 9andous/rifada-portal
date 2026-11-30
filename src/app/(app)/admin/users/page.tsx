@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { UserRoundPlus } from "lucide-react";
+import { Building2, ShieldCheck, UserRoundCheck, UserRoundPlus, UserRoundX, Users } from "lucide-react";
 import { PageBody } from "@/components/layout/app-shell";
 import { BandFigures, PageBand } from "@/components/layout/page-band";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
@@ -12,10 +12,9 @@ import { Avatar } from "@/components/ui/avatar";
 import { DateDisplay } from "@/components/ui/date-display";
 import { ListToolbar } from "@/components/ui/list-toolbar";
 import { Pagination } from "@/components/ui/pagination";
-import { SortHeader } from "@/components/ui/sort-header";
 import { TabNav } from "@/components/ui/tab-nav";
 import { Panel, PanelHeader, StatusText } from "@/components/ui/surface";
-import { DataTable, SORT_TH, THead, Td, Th, Tr } from "@/components/ui/table";
+import { DataTable, ROW_LINK, THead, Td, Th, Tr } from "@/components/ui/table";
 import { formatNumber, toArabicDigits } from "@/lib/format";
 import type { SearchParams } from "@/lib/list-params";
 import { requireUser, type CurrentUser } from "@/server/auth/session";
@@ -31,7 +30,7 @@ const PATH = "/admin/users";
 export default async function UsersPage({ searchParams }: PageProps<"/admin/users">) {
   const user = await requireUser();
   if (!can(user.role, "users.manage")) return <ForbiddenPage />;
-  const figures = await userFigures(user);
+  const [figures, params] = await Promise.all([userFigures(user), searchParams]);
 
   return (
     <>
@@ -47,12 +46,27 @@ export default async function UsersPage({ searchParams }: PageProps<"/admin/user
         }
         figures={
           <BandFigures
+            params={params}
             items={[
-              { label: "الحسابات", value: formatNumber(figures.total), caption: "في جميع الأدوار" },
-              { label: "النشطة", value: formatNumber(figures.active) },
-              { label: "المعطلة", value: formatNumber(figures.inactive) },
-              { label: "المشرفون النشطون", value: formatNumber(figures.byRole.SUPERVISOR) },
-              { label: "مسؤولو الجمعيات النشطون", value: formatNumber(figures.byRole.ASSOCIATION_OFFICER) },
+              { label: "الحسابات", icon: Users, value: formatNumber(figures.total), caption: "في جميع الأدوار", href: PATH },
+              { label: "النشطة", icon: UserRoundCheck, tone: "ok", value: formatNumber(figures.active), caption: "تستطيع الدخول" },
+              { label: "المعطلة", icon: UserRoundX, tone: "neutral", value: formatNumber(figures.inactive), caption: "موقوفة عن الدخول" },
+              {
+                label: "المشرفون النشطون",
+                icon: ShieldCheck,
+                tone: "review",
+                value: formatNumber(figures.byRole.SUPERVISOR),
+                caption: "يراجعون الطلبات",
+                href: `${PATH}?role=SUPERVISOR&status=active`,
+              },
+              {
+                label: "مسؤولو الجمعيات النشطون",
+                icon: Building2,
+                tone: "info",
+                value: formatNumber(figures.byRole.ASSOCIATION_OFFICER),
+                caption: "حساب لكل جمعية",
+                href: `${PATH}?tab=officers&status=active`,
+              },
             ]}
           />
         }
@@ -83,7 +97,6 @@ async function UsersList({
     db.track.findMany({ where: { archivedAt: null }, orderBy: [{ sortOrder: "asc" }, { number: "asc" }], select: { id: true, number: true, name: true } }),
   ]);
   const filtered = Boolean(list.q || (!officers && list.role) || list.status || (!officers && list.track));
-  const sortProps = { current: list.sort, dir: list.dir, path: PATH, params, className: SORT_TH };
   const statusFilter = {
     name: "status",
     label: "الحالة",
@@ -99,7 +112,9 @@ async function UsersList({
     <Panel>
       <PanelHeader title="قائمة المستخدمين" description={`عدد النتائج: ${formatNumber(page.total)}`} className="mb-0!" />
       {/* Switching tabs starts a fresh list: filters belong to one kind of account. */}
+      {/* Room between the tabs and the search row (owner's review, D-130). */}
       <TabNav
+        className="mb-5"
         label="نوع الحساب"
         active={list.tab}
         items={[
@@ -111,7 +126,7 @@ async function UsersList({
         action={PATH}
         q={list.q}
         searchLabel="الاسم أو اسم المستخدم أو البريد أو الهاتف"
-        keep={{ tab: officers ? "officers" : undefined, sort: params.sort as string | undefined, dir: params.dir as string | undefined }}
+        keep={{ tab: officers ? "officers" : undefined }}
         hasActive={filtered}
         filters={
           officers
@@ -138,7 +153,7 @@ async function UsersList({
             title={officers ? "لا توجد حسابات مسؤولي جمعيات بعد" : "لا توجد حسابات بعد"}
             description={
               officers
-                ? "تُنشأ حسابات مسؤولي الجمعيات من زر «مستخدم جديد» أو من صفحة الجمعية، أو عند اعتماد طلب تسجيل جمعية."
+                ? "تُنشأ حسابات مسؤولي الجمعيات من زر «مستخدم جديد» أو من صفحة الجمعية."
                 : "أنشئ حسابات المشرفين ومدير الوحدة من زر «مستخدم جديد»."
             }
             action={
@@ -152,20 +167,20 @@ async function UsersList({
         <>
           <DataTable caption="قائمة المستخدمين">
             <THead>
-              <SortHeader label="الاسم" column="name" {...sortProps} />
-              {officers ? <Th>الجمعية</Th> : <SortHeader label="الدور" column="role" {...sortProps} />}
+              <Th>الاسم</Th>
+              {officers ? <Th>الجمعية</Th> : <Th>الدور</Th>}
               <Th>الحالة</Th>
-              <SortHeader label="آخر دخول" column="lastLoginAt" {...sortProps} />
-              <SortHeader label="تاريخ الإنشاء" column="createdAt" {...sortProps} />
+              <Th>آخر دخول</Th>
+              <Th>تاريخ الإنشاء</Th>
             </THead>
             <tbody>
               {page.items.map((u) => (
-                <Tr key={u.id}>
+                <Tr key={u.id} linked>
                   <Td>
                     <span className="flex items-center gap-3">
                       <Avatar name={u.name} src={u.imageUrl} />
                       <span className="min-w-0">
-                        <Link href={`/admin/users/${u.id}`} className="font-semibold text-ink hover:text-primary hover:underline">
+                        <Link href={`/admin/users/${u.id}`} className={`font-semibold text-ink hover:text-primary hover:underline ${ROW_LINK}`}>
                           {u.name}
                         </Link>
                         <span className="t-caption mt-0.5 block">
@@ -187,10 +202,10 @@ async function UsersList({
                     {u.isActive && u.mustChangePassword ? <span className="t-caption mt-0.5 block">بانتظار تغيير كلمة المرور</span> : null}
                   </Td>
                   <Td>
-                    {u.lastLoginAt ? <DateDisplay date={u.lastLoginAt} variant="hijri" /> : <span className="text-ink-subtle">لم يسجل الدخول</span>}
+                    {u.lastLoginAt ? <DateDisplay date={u.lastLoginAt} /> : <span className="text-ink-subtle">لم يسجل الدخول</span>}
                   </Td>
                   <Td>
-                    <DateDisplay date={u.createdAt} variant="hijri" />
+                    <DateDisplay date={u.createdAt} />
                   </Td>
                 </Tr>
               ))}

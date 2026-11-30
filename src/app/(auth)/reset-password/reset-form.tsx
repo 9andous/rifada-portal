@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useActionState } from "react";
-import { Field, Input } from "@/components/ui/field";
+import { NewPasswordFields } from "@/components/ui/new-password-fields";
 import { SubmitButton } from "@/components/ui/form-bits";
 import { Alert, FormError } from "@/components/ui/surface";
 import { resetPasswordAction, type FormState } from "@/server/actions/password";
@@ -25,12 +25,7 @@ export function ResetForm({ token }: { token: string }) {
     <form action={action} className="flex flex-col gap-4" noValidate>
       <input type="hidden" name="token" value={token} />
       {state.message ? <FormError>{state.message}</FormError> : null}
-      <Field id="newPassword" label="كلمة المرور الجديدة" hint="عشرة أحرف على الأقل، تتضمن حرفًا لاتينيًا ورقمًا." error={state.errors?.newPassword} required>
-        <Input id="newPassword" name="newPassword" type="password" dir="ltr" autoComplete="new-password" required aria-invalid={Boolean(state.errors?.newPassword)} />
-      </Field>
-      <Field id="confirmPassword" label="تأكيد كلمة المرور" error={state.errors?.confirmPassword} required>
-        <Input id="confirmPassword" name="confirmPassword" type="password" dir="ltr" autoComplete="new-password" required aria-invalid={Boolean(state.errors?.confirmPassword)} />
-      </Field>
+      <NewPasswordFields errors={state.errors} confirmLabel="تأكيد كلمة المرور" />
       <SubmitButton pendingLabel="جارٍ الحفظ…">تعيين كلمة المرور</SubmitButton>
     </form>
   );

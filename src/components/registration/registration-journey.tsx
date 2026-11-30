@@ -7,50 +7,98 @@ import {
   Building2,
   Check,
   FileBadge,
+  KeyRound,
   HeartHandshake,
+  Landmark,
   LoaderCircle,
+  Lock,
+  MapPin,
   Quote,
   Send,
   ShieldCheck,
   Sparkles,
-  UserRound,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArchOutline, Diamond } from "@/components/brand/arch";
 import { GeometricPattern } from "@/components/brand/geometric-pattern";
+import { ImageField } from "@/components/admin/image-field";
+import { FileUploader } from "@/components/templates/file-uploader";
 import { Button } from "@/components/ui/button";
+import { DateDisplay } from "@/components/ui/date-display";
 import { Field, Input } from "@/components/ui/field";
-import { PasswordInput } from "@/components/ui/password-input";
 import { SearchSelect } from "@/components/ui/search-select";
 import { FormError } from "@/components/ui/surface";
 import { useActionForm } from "@/components/ui/use-action-form";
 import { cn } from "@/lib/cn";
-import { citiesOf } from "@/lib/saudi-cities";
-import { ImageField } from "@/components/admin/image-field";
-import { formatNumber, toArabicDigits } from "@/lib/format";
-import { PASSWORD_MIN, type FieldErrors } from "@/lib/validation/auth";
-import { REGISTRATION_CLASSIFICATIONS, REGISTRATION_FIELD_STEP, SAUDI_REGIONS } from "@/lib/validation/registration";
-import { checkRegistrationStepAction, submitRegistrationAction, type RegistrationFormState } from "@/server/actions/registration";
+import { formatNumber, ltr, toArabicDigits } from "@/lib/format";
+import { SERVICE_SITES, SERVICE_SITE_KEYS, placeLabels, type ServiceSite } from "@/lib/service-places";
+import type { FieldErrors } from "@/lib/validation/auth";
+import { LETTER_MAX_MB, OTHER_CLASSIFICATION, REGISTRATION_CLASSIFICATIONS, REGISTRATION_FIELD_STEP } from "@/lib/validation/registration";
+import { checkRegistrationStepAction, startRegistrationAction, submitRegistrationAction, type RegistrationFormState, type StartResult } from "@/server/actions/registration";
 import { RegistrationSuccess } from "./registration-success";
 import { VisionWheel } from "./vision-wheel";
 
 type Value = { number: number; title: string; description: string };
 type Objective = { number: number; title: string };
 
+/** What the super admin entered; shown to the association and not editable (D-149). */
+export type InviteData = {
+  name: string;
+  licenseNumber: string;
+  contactEmail: string;
+  website: string | null;
+  officerName: string;
+  createdAt: string;
+  expiresAt: string;
+  /** Entered by the association itself on the first step (public «تسجيل جمعية», D-153). */
+  selfStarted?: boolean;
+};
+
+/** The first step's fields when the association registers itself (D-153). */
+const BASE_FIELDS = ["name", "licenseNumber", "contactEmail", "website", "officerName"];
+
 const STEPS: { title: string; hint: string; icon: LucideIcon; image: string; alt: string }[] = [
   { title: "مرحبًا بكم", hint: "رحلة الانضمام", icon: Sparkles, image: "/images/haramain/kaaba-tawaf-dark.jpg", alt: "الكعبة المشرفة" },
-  { title: "بيانات الجمعية", hint: "الترخيص والموقع والتواصل", icon: Building2, image: "/images/haramain/masjid-al-haram.jpg", alt: "المسجد الحرام" },
-  { title: "المسؤول والحساب", hint: "مسؤول الجمعية في المنصة", icon: UserRound, image: "/images/haramain/haram-arches.jpg", alt: "أروقة المسجد الحرام" },
-  { title: "القيم والتعهد", hint: "المراجعة والإرسال", icon: HeartHandshake, image: "/images/haramain/kaaba-clock-tower.jpg", alt: "المسجد الحرام والكعبة المشرفة" },
+  { title: "بيانات الجمعية", hint: "التصنيف والتواصل", icon: Building2, image: "/images/haramain/masjid-al-haram.jpg", alt: "المسجد الحرام" },
+  { title: "مكان تقديم الخدمة", hint: "المسجد الحرام أو المسجد النبوي", icon: MapPin, image: "/images/haramain/masjid-an-nabawi.jpg", alt: "المسجد النبوي" },
+  { title: "مسؤول الجمعية", hint: "الهوية ورقم الجوال", icon: UsersRound, image: "/images/haramain/haram-arches.jpg", alt: "أروقة المسجد الحرام" },
+  { title: "الخطاب والتعهد", hint: "المراجعة والإرسال", icon: HeartHandshake, image: "/images/haramain/kaaba-clock-tower.jpg", alt: "المسجد الحرام والكعبة المشرفة" },
 ];
 
-export function RegistrationJourney({ vision, values, objectives }: { vision: string | null; values: Value[]; objectives: Objective[] }) {
-  const { state, onSubmit, pending } = useActionForm<RegistrationFormState>(submitRegistrationAction, {});
+/**
+ * The association's registration form, opened from the link the super admin issued (D-149). The
+ * super admin's fields are shown locked; the association completes the rest, chooses where it
+ * serves, attaches the letter and sends. The link stops working once the form is sent.
+ * Without a link (public «تسجيل جمعية», D-153) the first step asks for those fields itself, and
+ * «ابدأ التسجيل» opens the association's own link, which the address bar then shows.
+ */
+export function RegistrationJourney({
+  token,
+  invite,
+  vision,
+  values,
+  objectives,
+}: {
+  token?: string;
+  invite?: InviteData;
+  vision: string | null;
+  values: Value[];
+  objectives: Objective[];
+}) {
+  const [link, setLink] = useState(token && invite ? { token, invite } : null);
+  const inv = link?.invite;
+  const self = !token || Boolean(invite?.selfStarted);
+  // The action is created once; without a link, the token only exists after the first step.
+  const tokenRef = useRef(token ?? "");
+  const { state, onSubmit, pending } = useActionForm<RegistrationFormState>((s, fd) => submitRegistrationAction(tokenRef.current, s, fd), {});
   const [step, setStep] = useState(0);
-  const [region, setRegion] = useState("");
+  const [site, setSite] = useState<ServiceSite | "">("");
+  const [places, setPlaces] = useState<string[]>([]);
+  const [classification, setClassification] = useState("");
   const [summary, setSummary] = useState<Record<string, string>>({});
   const formRef = useRef<HTMLFormElement>(null);
   // Field errors shown in the form: from checking a step on «التالي», or from the submission. A
@@ -58,6 +106,17 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
   const [errors, setErrors] = useState<FieldErrors>({});
   const [checking, setChecking] = useState(false);
   const [failedChecks, setFailedChecks] = useState(0);
+  const [letterId, setLetterId] = useState("");
+  // «التالي» and «إرسال» stay disabled until the step's required fields (and, last, the letter and
+  // the pledge) are filled; the server still checks every step.
+  const [filled, setFilled] = useState(false);
+  const checkFilled = useCallback(() => {
+    const box = formRef.current?.querySelector(`[data-step="${step}"]`);
+    const inputs = box ? [...box.querySelectorAll<HTMLInputElement>("input[required]")] : [];
+    const extra = step === 1 ? classification !== "" : step === 2 ? places.length > 0 : step === 4 ? letterId !== "" : true;
+    setFilled(extra && inputs.every((i) => i.checkValidity()));
+  }, [step, classification, places, letterId]);
+  useEffect(checkFilled, [checkFilled, link]);
   const e = errors;
 
   const value = (n: number) => values.find((v) => v.number === n);
@@ -65,8 +124,9 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
   const asides: { label: string; text: string | undefined }[] = [
     { label: "رؤية الرئاسة", text: vision ?? undefined },
     { label: `الهدف الاستراتيجي ${toArabicDigits(5)}`, text: objective(5)?.title },
-    { label: `قيمة ${value(7)?.title ?? "التعاون"}`, text: value(7)?.description },
     { label: `قيمة ${value(1)?.title ?? "تعظيم الحرمين"}`, text: value(1)?.description },
+    { label: `قيمة ${value(7)?.title ?? "التعاون"}`, text: value(7)?.description },
+    { label: "رؤية الرئاسة", text: vision ?? undefined },
   ];
 
   // A server error opens the step of the first invalid field.
@@ -105,11 +165,25 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
   async function next() {
     const form = formRef.current;
     if (!form) return;
-    // Steps 1 and 2 are checked against the submission's own rules (and for a license or username
-    // already in use) before the next step opens, so nothing is left to fix at the end.
-    if (step >= 1 && step <= 2) {
+    if (step === 0 && !link) {
       setChecking(true);
-      const result = await checkRegistrationStepAction(step, new FormData(form)).catch(() => ({ ok: false, errors: { form: "تعذّر التحقق من البيانات. حاولوا مرة أخرى." } }));
+      const result = await startRegistrationAction(new FormData(form)).catch(() => ({ ok: false, message: "تعذّر بدء التسجيل. حاولوا مرة أخرى." }) as StartResult);
+      setChecking(false);
+      if (!result.ok || !result.token || !result.invite) {
+        setErrors({ ...(result.errors ?? {}), ...(result.message ? { form: result.message } : {}) });
+        setFailedChecks((n) => n + 1);
+        return;
+      }
+      tokenRef.current = result.token;
+      setLink({ token: result.token, invite: result.invite });
+      // A reload or a later visit reopens this registration.
+      window.history.replaceState(null, "", `/register/${result.token}`);
+    }
+    // Steps 1 to 3 are checked against the submission's own rules before the next step opens, so
+    // nothing is left to fix at the end.
+    if (step >= 1 && step <= 3) {
+      setChecking(true);
+      const result = await checkRegistrationStepAction(tokenRef.current, step, new FormData(form)).catch(() => ({ ok: false, errors: { form: "تعذّر التحقق من البيانات. حاولوا مرة أخرى." } }));
       setChecking(false);
       if (!result.ok) {
         setErrors(result.errors ?? {});
@@ -118,9 +192,9 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
       }
     }
     setErrors({});
-    if (step === 2) {
+    if (step === 3) {
       const data = new FormData(form);
-      setSummary(Object.fromEntries([...data.entries()].map(([k, v]) => [k, String(v)])));
+      setSummary(Object.fromEntries([...data.entries()].filter(([k]) => k !== "servicePlaces").map(([k, v]) => [k, String(v)])));
     }
     setStep((s) => Math.min(STEPS.length - 1, s + 1));
   }
@@ -130,9 +204,20 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
     setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== name && k !== "form")));
   }
 
-  if (state.ok && state.referenceNo) return <RegistrationSuccess referenceNo={state.referenceNo} vision={vision} />;
+  function togglePlace(key: string, on: boolean) {
+    setPlaces((prev) => (on ? [...prev, key] : prev.filter((k) => k !== key)));
+    clearError("servicePlaces");
+  }
+
+  if (state.ok && state.referenceNo)
+    return (
+      <RegistrationSuccess referenceNo={state.referenceNo} licenseNumber={inv?.licenseNumber} vision={vision}>
+        {inv ? <Summary title="بيانات الطلب المرسل" data={summary} invite={inv} site={site} places={places} /> : null}
+      </RegistrationSuccess>
+    );
 
   const current = STEPS[step];
+  const sitePlaces = site ? SERVICE_SITES[site].places : [];
   return (
     <div>
       <section aria-labelledby="register-title" className="band-scope relative overflow-hidden bg-band text-band-ink">
@@ -144,12 +229,21 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
             الانضمام إلى منظومة خدمة قاصدي الحرمين الشريفين
           </p>
           <h1 id="register-title" className="mt-2 text-[2rem] font-bold leading-snug md:text-[2.375rem]">
-            تسجيل جمعية في منصة رفادة
+            تسجيل {inv?.name ?? "جمعية"}
           </h1>
           <p className="mt-2 max-w-2xl text-band-ink-muted">
-            خطوات قليلة تفصلكم عن تقديم برامج جمعيتكم ومشروعاتها ضمن مسارات الرئاسة، بإشراف فني واضح وإجراءات موثّقة.
+            {self
+              ? "للجمعيات الخيرية والتطوعية العاملة في خدمة قاصدي الحرمين الشريفين. سجّلوا جمعيتكم وأرفقوا الخطاب، وتراجع الوحدة الإشرافية الطلب قبل تفعيل الحساب."
+              : "أضافت الوحدة الإشرافية جمعيتكم إلى المنصة. استكملوا بياناتها وأرفقوا الخطاب لتُراجَع ويُفعَّل حسابها."}
           </p>
-          <ol aria-label="مراحل التسجيل" className="mt-8 grid grid-cols-4 gap-2">
+          {inv ? (
+            <p className="mt-3 inline-flex flex-wrap items-center gap-x-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-sm text-band-ink-muted">
+              {self ? "يمكنكم العودة إلى رابط هذه الصفحة لإكمال التسجيل حتى" : "يبقى الرابط صالحًا حتى"}{" "}
+              <DateDisplay date={new Date(inv.expiresAt)} className="font-semibold text-band-ink" />
+              {self ? "." : "، ويُستعمل مرة واحدة."}
+            </p>
+          ) : null}
+          <ol aria-label="مراحل التسجيل" className="mt-8 grid grid-cols-5 gap-2">
             {STEPS.map((s, i) => (
               <li key={s.title} aria-current={i === step ? "step" : undefined} className="min-w-0">
                 <span className={cn("block h-1.5 rounded-full transition-colors", i < step ? "bg-band-gold" : i === step ? "bg-band-gold/70" : "bg-white/15")} />
@@ -216,7 +310,10 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
             </ol>
           </aside>
 
-          <form ref={formRef} onSubmit={onSubmit} onChange={(ev) => clearError((ev.target as EventTarget as HTMLInputElement).name)} noValidate={false} className="min-w-0 scroll-mt-28 rounded-2xl border border-line bg-surface shadow-2">
+          <form ref={formRef} onSubmit={onSubmit} onChange={(ev) => {
+              clearError((ev.target as EventTarget as HTMLInputElement).name);
+              checkFilled();
+            }} noValidate={false} className="min-w-0 scroll-mt-28 rounded-2xl border border-line bg-surface shadow-2">
             <div aria-hidden="true" className="absolute -start-[9999px] h-0 w-0 overflow-hidden">
               <label htmlFor="website_confirm">اترك هذا الحقل فارغًا</label>
               <input id="website_confirm" name="website_confirm" type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
@@ -237,15 +334,11 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
                 <FormError className="mb-6">
                   {errors.form ??
                     (stepErrorCount(errors, step) === 1
-                      ? "يوجد حقل يحتاج إلى تصحيح في هذه الخطوة. صحّحوه ثم اضغطوا «التالي»."
-                      : `توجد ${formatNumber(stepErrorCount(errors, step))} حقول تحتاج إلى تصحيح في هذه الخطوة. صحّحوها ثم اضغطوا «التالي».`)}
+                      ? "يوجد حقل يحتاج إلى تصحيح في هذه الخطوة. صحّحوه ثم تابعوا."
+                      : `توجد ${formatNumber(stepErrorCount(errors, step))} حقول تحتاج إلى تصحيح في هذه الخطوة. صحّحوها ثم تابعوا.`)}
                 </FormError>
               ) : null}
-              {state.message && !state.ok ? (
-                <FormError className="mb-6">
-                  {state.message}
-                </FormError>
-              ) : null}
+              {state.message && !state.ok ? <FormError className="mb-6">{state.message}</FormError> : null}
 
               {/* Step 0: welcome */}
               <section data-step="0" hidden={step !== 0} className="fade-up">
@@ -254,6 +347,44 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
                   تنضم جمعيتكم بهذا التسجيل إلى منظومة تعمل في إطار استراتيجية رئاسة الشؤون الدينية بالمسجد الحرام والمسجد النبوي، لتقدّم برامجها
                   ومشروعاتها ضمن مسارات الرئاسة، وتتابع مراجعتها حتى القرار.
                 </p>
+                {self ? (
+                  <div className="mt-6">
+                    <p className="mb-4 flex items-center gap-2 font-bold text-brand-ink">
+                      <Building2 aria-hidden="true" className="size-5 text-primary" strokeWidth={1.75} />
+                      البيانات الأساسية للجمعية
+                    </p>
+                    {inv ? (
+                      <Locked
+                        self
+                        rows={[
+                          ["اسم الجمعية", inv.name],
+                          ["رقم الترخيص", toArabicDigits(inv.licenseNumber)],
+                          ["البريد الإلكتروني", inv.contactEmail, true],
+                          ["مسؤول الجمعية", inv.officerName],
+                          ...(inv.website ? ([["موقع الجمعية الإلكتروني", inv.website, true]] as LockedRow[]) : []),
+                        ]}
+                      />
+                    ) : (
+                      <div className="grid gap-5 md:grid-cols-2">
+                        <Field id="b-name" label="اسم الجمعية" hint="كما في ترخيص الجمعية." error={e.name} required className="md:col-span-2">
+                          <Input id="b-name" name="name" required maxLength={150} aria-invalid={Boolean(e.name)} />
+                        </Field>
+                        <Field id="b-license" label="رقم الترخيص" hint="من شهادة المركز الوطني لتنمية القطاع غير الربحي، وبه تدخل الجمعية إلى المنصة." error={e.licenseNumber} required>
+                          <Input id="b-license" name="licenseNumber" required inputMode="numeric" dir="ltr" maxLength={10} aria-invalid={Boolean(e.licenseNumber)} />
+                        </Field>
+                        <Field id="b-email" label="البريد الإلكتروني" hint="للتواصل مع الجمعية واستعادة كلمة المرور." error={e.contactEmail} required>
+                          <Input id="b-email" name="contactEmail" required type="email" inputMode="email" dir="ltr" placeholder="info@example.org" autoComplete="email" aria-invalid={Boolean(e.contactEmail)} />
+                        </Field>
+                        <Field id="b-officer" label="مسؤول الجمعية (الاسم الكامل)" hint="المسؤول عن حساب الجمعية في المنصة." error={e.officerName} required>
+                          <Input id="b-officer" name="officerName" required aria-invalid={Boolean(e.officerName)} />
+                        </Field>
+                        <Field id="b-website" label="موقع الجمعية الإلكتروني" hint="اختياري." error={e.website} className="md:col-span-2">
+                          <Input id="b-website" name="website" type="url" dir="ltr" placeholder="https://" aria-invalid={Boolean(e.website)} />
+                        </Field>
+                      </div>
+                    )}
+                  </div>
+                ) : (
                 <ul className="mt-6 grid gap-3 sm:grid-cols-3 xl:grid-cols-1 2xl:grid-cols-3">
                   {[
                     { icon: Send, title: "تقديم إلكتروني", text: "برامجكم ومشروعاتكم ضمن مسارات الرئاسة وبرامجها." },
@@ -269,111 +400,242 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
                     </li>
                   ))}
                 </ul>
+                )}
                 <div className="mt-6 rounded-xl border border-primary/25 bg-primary-soft/40 p-5">
                   <p className="flex items-center gap-2 font-bold text-brand-ink">
                     <FileBadge aria-hidden="true" className="size-5 text-primary" strokeWidth={1.75} />
                     جهّزوا قبل البدء
                   </p>
                   <ul className="mt-3 grid gap-2 text-sm text-ink-muted sm:grid-cols-2">
-                    {["رقم ترخيص الجمعية من المركز الوطني لتنمية القطاع غير الربحي", "بيانات التواصل الرسمية للجمعية", "بيانات مسؤول الجمعية الذي يدير حسابها"].map((t) => (
+                    {[`الخطاب بصيغة ${ltr("PDF")}`, "رقم هاتف الجمعية، وهوية مسؤولها وجواله", "أماكن تقديم الخدمة في المسجد الحرام أو المسجد النبوي", "شعار الجمعية إن وُجد"].map((t) => (
                       <li key={t} className="flex gap-2">
                         <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.75} />
                         {t}
                       </li>
                     ))}
                   </ul>
-                  <p className="mt-3 text-xs text-ink-subtle">يستغرق التسجيل نحو خمس دقائق، وتراجع الوحدة الإشرافية الطلب قبل تفعيل الحساب.</p>
+                  <p className="mt-3 text-xs text-ink-subtle">
+                    يستغرق التسجيل نحو خمس دقائق، وتراجع الوحدة الإشرافية الطلب قبل تفعيل الحساب. بعد الاعتماد تدخلون برقم ترخيص الجمعية وكلمة مرور مؤقتة
+                    تُغيّرونها عند أول دخول.
+                  </p>
                 </div>
               </section>
 
+              {inv ? (
+                <>
               {/* Step 1: association */}
               <section data-step="1" hidden={step !== 1} className="fade-up grid gap-5 md:grid-cols-2">
-                <Field id="r-name" label="اسم الجمعية كما في الترخيص" error={e.name} required className="md:col-span-2">
-                  <Input id="r-name" name="name" required minLength={3} maxLength={150} aria-invalid={Boolean(e.name)} />
-                </Field>
+                <Locked
+                  self={self}
+                  className="md:col-span-2"
+                  rows={[
+                    ["اسم الجمعية", inv.name],
+                    ["رقم الترخيص", toArabicDigits(inv.licenseNumber)],
+                    ["البريد الإلكتروني", inv.contactEmail, true],
+                    ...(inv.website ? ([["موقع الجمعية الإلكتروني", inv.website, true]] as LockedRow[]) : []),
+                    ["تاريخ الإنشاء", <DateDisplay key="created" date={new Date(inv.createdAt)} />],
+                  ]}
+                  note="رقم الترخيص هو اسم الدخول إلى حساب الجمعية بعد اعتمادها."
+                />
                 <div className="md:col-span-2">
-                  <ImageField label="شعار الجمعية" shape="square" layout="tile" nameFieldId="r-name" uploadUrl="/api/registration/logo" note="يظهر في ملف الجمعية بعد اعتمادها." error={e.image} />
+                  <input id="r-name" type="hidden" value={inv.name} readOnly />
+                  <ImageField
+                    label="شعار الجمعية"
+                    shape="square"
+                    layout="tile"
+                    nameFieldId="r-name"
+                    defaultName={inv.name}
+                    uploadUrl={`/api/registration/logo?t=${encodeURIComponent(link?.token ?? "")}`}
+                    note="اختياري؛ يظهر في ملف الجمعية بعد اعتمادها."
+                    error={e.image}
+                  />
                 </div>
-                <Field id="r-license" label="رقم الترخيص" hint="من شهادة تسجيل المركز الوطني لتنمية القطاع غير الربحي." error={e.licenseNumber} required>
-                  <Input id="r-license" name="licenseNumber" required inputMode="numeric" dir="ltr" maxLength={10} aria-invalid={Boolean(e.licenseNumber)} />
-                </Field>
                 <Field id="r-classification" label="تصنيف الجمعية" error={e.classification} required>
-                  <SearchSelect id="r-classification" name="classification" placeholder="اختر التصنيف" searchPlaceholder="ابحث…" aria-invalid={Boolean(e.classification)} onValueChange={() => clearError("classification")} options={REGISTRATION_CLASSIFICATIONS.map((c) => ({ value: c, label: c }))} />
-                </Field>
-                <Field id="r-region" label="المنطقة" error={e.region} required>
-                  <SearchSelect id="r-region" name="region" placeholder="اختر المنطقة" searchPlaceholder="ابحث…" aria-invalid={Boolean(e.region)} onValueChange={(v) => {
-                      setRegion(v);
-                      clearError("region");
-                      clearError("city");
-                    }} options={SAUDI_REGIONS.map((c) => ({ value: c, label: c }))} />
-                </Field>
-                <Field id="r-city" label="المدينة" error={e.city} required>
-                  {/* Re-mounted per region, so changing the region clears a city from another region. */}
                   <SearchSelect
-                    key={region}
-                    id="r-city"
-                    name="city"
-                    placeholder={region ? "اختر المدينة" : "اختر المنطقة أولًا"}
+                    id="r-classification"
+                    name="classification"
+                    placeholder="يُرجى اختيار التصنيف"
                     searchPlaceholder="ابحث…"
-                    disabled={!region}
-                    aria-invalid={Boolean(e.city)}
-                    onValueChange={() => clearError("city")}
-                    options={citiesOf(region).map((c) => ({ value: c, label: c }))}
+                    aria-invalid={Boolean(e.classification)}
+                    onValueChange={(v) => {
+                      setClassification(v);
+                      clearError("classification");
+                      clearError("classificationOther");
+                    }}
+                    options={REGISTRATION_CLASSIFICATIONS.map((c) => ({ value: c, label: c }))}
                   />
                 </Field>
+                {classification === OTHER_CLASSIFICATION ? (
+                  <Field id="r-classification-other" label="اكتبوا تصنيف الجمعية" hint="كما يرد في ترخيص الجمعية أو نظامها." error={e.classificationOther} required className="fade-up md:col-span-2">
+                    <Input id="r-classification-other" name="classificationOther" required maxLength={150} autoFocus placeholder="مثال: منظمات رعاية كبار السن من القاصدين" aria-invalid={Boolean(e.classificationOther)} />
+                  </Field>
+                ) : null}
                 <Field id="r-founded" label="سنة التأسيس الهجرية" hint="اختياري، مثل ١٤٣٥." error={e.foundedYear}>
                   <Input id="r-founded" name="foundedYear" inputMode="numeric" dir="ltr" maxLength={4} className="w-40" aria-invalid={Boolean(e.foundedYear)} />
                 </Field>
                 <Field id="r-phone" label="هاتف الجمعية" error={e.contactPhone} required>
                   <Input id="r-phone" name="contactPhone" required type="tel" inputMode="tel" dir="ltr" placeholder="05xxxxxxxx" aria-invalid={Boolean(e.contactPhone)} />
                 </Field>
-                <Field id="r-email" label="البريد الإلكتروني الرسمي" error={e.contactEmail} required>
-                  <Input id="r-email" name="contactEmail" type="email" dir="ltr" required aria-invalid={Boolean(e.contactEmail)} />
-                </Field>
-                <Field id="r-website" label="الموقع الإلكتروني" hint="اختياري." error={e.website}>
-                  <Input id="r-website" name="website" type="url" dir="ltr" placeholder="https://" aria-invalid={Boolean(e.website)} />
-                </Field>
+                {inv.website ? null : (
+                  <Field id="r-website" label="موقع الجمعية الإلكتروني" hint="اختياري." error={e.website}>
+                    <Input id="r-website" name="website" type="url" dir="ltr" placeholder="https://" aria-invalid={Boolean(e.website)} />
+                  </Field>
+                )}
               </section>
 
-              {/* Step 2: officer and account */}
+              {/* Step 2: where the association serves (D-149) */}
               <section data-step="2" hidden={step !== 2} className="fade-up">
-                <p className="mb-5 leading-[1.9] text-ink-muted">مسؤول الجمعية هو من يقدّم الطلبات ويتابعها ويتواصل مع الوحدة الإشرافية باسم الجمعية.</p>
-                <div className="grid gap-5 md:grid-cols-2">
-                  <Field id="r-officer" label="الاسم الكامل للمسؤول" error={e.officerName} required>
-                    <Input id="r-officer" name="officerName" required minLength={2} maxLength={100} autoComplete="name" aria-invalid={Boolean(e.officerName)} />
-                  </Field>
-                  <Field id="r-nid" label="رقم الهوية الوطنية أو الإقامة" hint="اختياري؛ يتيح الدخول عبر النفاذ الوطني الموحد." error={e.officerNationalId}>
-                    <Input id="r-nid" name="officerNationalId" inputMode="numeric" dir="ltr" maxLength={10} pattern="[12][0-9]{9}" aria-invalid={Boolean(e.officerNationalId)} />
-                  </Field>
-                  <Field id="r-ophone" label="جوال المسؤول" error={e.officerPhone} required>
-                    <Input id="r-ophone" name="officerPhone" required type="tel" inputMode="tel" dir="ltr" placeholder="05xxxxxxxx" autoComplete="tel" aria-invalid={Boolean(e.officerPhone)} />
-                  </Field>
-                  <Field id="r-oemail" label="بريد المسؤول" hint="لاستعادة كلمة المرور وإشعارات الحساب." error={e.officerEmail} required>
-                    <Input id="r-oemail" name="officerEmail" type="email" dir="ltr" autoComplete="email" required aria-invalid={Boolean(e.officerEmail)} />
-                  </Field>
+                <p className="mb-5 leading-[1.9] text-ink-muted">
+                  يقتصر النطاق الإشرافي للرئاسة على الشؤون الدينية داخل المسجد الحرام والمسجد النبوي. اختاروا موقع تقديم خدمات الجمعية، ثم الأماكن التي تعمل فيها.
+                </p>
+                <fieldset aria-describedby={e.serviceSite ? "site-error" : undefined}>
+                  <legend className="text-sm font-medium text-ink">
+                    موقع تقديم الخدمة
+                    <span className="ms-1 text-danger" aria-hidden="true">
+                      *
+                    </span>
+                  </legend>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2" data-error={e.serviceSite ? "true" : undefined} tabIndex={e.serviceSite ? -1 : undefined}>
+                    {SERVICE_SITE_KEYS.map((key) => {
+                      const s = SERVICE_SITES[key];
+                      const checked = site === key;
+                      return (
+                        <label
+                          key={key}
+                          className={cn(
+                            "flex cursor-pointer items-center gap-3.5 rounded-xl border-2 p-4 transition-colors",
+                            checked ? "border-primary bg-primary-soft/50" : e.serviceSite ? "border-danger" : "border-line hover:bg-surface-muted",
+                          )}
+                        >
+                          <input
+                            type="radio"
+                            name="serviceSite"
+                            value={key}
+                            checked={checked}
+                            onChange={() => {
+                              setSite(key);
+                              setPlaces([]);
+                              clearError("serviceSite");
+                              clearError("servicePlaces");
+                            }}
+                            className="size-4 shrink-0 accent-[var(--primary)]"
+                          />
+                          <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-full", checked ? "bg-primary text-primary-ink" : "bg-accent-soft text-accent-ink")}>
+                            <Landmark aria-hidden="true" className="size-5" strokeWidth={1.75} />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block font-bold text-brand-ink">{s.city}</span>
+                            <span className="block text-sm text-ink-muted">{s.mosque}</span>
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {e.serviceSite ? (
+                    <p id="site-error" role="alert" className="mt-2 text-xs text-danger">
+                      {e.serviceSite}
+                    </p>
+                  ) : null}
+                </fieldset>
+
+                {site ? (
+                  <fieldset key={site} className="fade-up mt-6 rounded-xl border border-line" aria-describedby={e.servicePlaces ? "places-error" : undefined}>
+                    <legend className="ms-4 px-1.5 text-sm font-medium text-ink">
+                      أماكن تقديم الخدمة في {SERVICE_SITES[site].mosque}
+                      <span className="ms-1 text-danger" aria-hidden="true">
+                        *
+                      </span>
+                    </legend>
+                    <div className="grid gap-2 p-4 pt-2 sm:grid-cols-2" data-error={e.servicePlaces ? "true" : undefined} tabIndex={e.servicePlaces ? -1 : undefined}>
+                      {sitePlaces.map((p) => {
+                        const on = places.includes(p.key);
+                        return (
+                          <label
+                            key={p.key}
+                            className={cn(
+                              "flex cursor-pointer items-center gap-3 rounded-lg border px-3.5 py-3 text-sm transition-colors",
+                              on ? "border-primary bg-primary-soft/40 font-semibold text-ink" : "border-line text-ink-muted hover:bg-surface-muted",
+                            )}
+                          >
+                            <input type="checkbox" name="servicePlaces" value={p.key} checked={on} onChange={(ev) => togglePlace(p.key, ev.target.checked)} className="size-4 shrink-0 accent-[var(--primary)]" />
+                            {p.label}
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-2.5">
+                      <span className="t-caption">
+                        اختيرت {formatNumber(places.length)} من {formatNumber(sitePlaces.length)}
+                      </span>
+                      <button
+                        type="button"
+                        className="text-sm font-medium text-primary hover:underline"
+                        onClick={() => {
+                          setPlaces(places.length === sitePlaces.length ? [] : sitePlaces.map((p) => p.key));
+                          clearError("servicePlaces");
+                        }}
+                      >
+                        {places.length === sitePlaces.length ? "إلغاء اختيار الكل" : "اختيار الكل"}
+                      </button>
+                    </div>
+                    {e.servicePlaces ? (
+                      <p id="places-error" role="alert" className="px-4 pb-3 text-xs text-danger">
+                        {e.servicePlaces}
+                      </p>
+                    ) : null}
+                  </fieldset>
+                ) : (
+                  <p className="mt-6 rounded-xl border border-line bg-surface-muted px-5 py-4 text-sm text-ink-muted">تظهر أماكن تقديم الخدمة بعد اختيار الموقع.</p>
+                )}
+              </section>
+
+              {/* Step 3: the officer behind the account (D-154) */}
+              <section data-step="3" hidden={step !== 3} className="fade-up">
+                <p className="mb-5 leading-[1.9] text-ink-muted">
+                  مسؤول الجمعية هو صاحب حساب الجمعية في المنصة. أضيفوا رقم هويته ورقم جواله لتعرف الوحدة الإشرافية من يقف خلف الحساب.
+                </p>
+                <div className="flex flex-col gap-4 rounded-xl border border-line p-5">
+                  <Locked self={self} rows={[["مسؤول الجمعية", inv.officerName]]} />
+                  <div className="grid gap-5 md:grid-cols-2">
+                    <Field id="r-oid" label="رقم الهوية الوطنية أو الإقامة" hint="عشرة أرقام." error={e.officerNationalId} required>
+                      <Input id="r-oid" name="officerNationalId" required inputMode="numeric" dir="ltr" maxLength={10} autoComplete="off" aria-invalid={Boolean(e.officerNationalId)} />
+                    </Field>
+                    <Field id="r-ophone" label="رقم الجوال" error={e.officerPhone} required>
+                      <Input id="r-ophone" name="officerPhone" required type="tel" inputMode="tel" dir="ltr" placeholder="05xxxxxxxx" autoComplete="tel" aria-invalid={Boolean(e.officerPhone)} />
+                    </Field>
+                  </div>
                 </div>
-                <div className="mt-7 rounded-xl border border-line bg-surface-muted p-5">
-                  <p className="flex items-center gap-2 font-bold text-ink">
-                    <ShieldCheck aria-hidden="true" className="size-5 text-primary" strokeWidth={1.75} />
-                    بيانات الدخول إلى المنصة
-                  </p>
-                  <div className="mt-4 grid gap-5 md:grid-cols-2">
-                    <Field id="r-username" label="اسم المستخدم" hint="أحرف لاتينية صغيرة وأرقام والرمزان . و _" error={e.username} required className="md:col-span-2">
-                      <Input id="r-username" name="username" required minLength={3} maxLength={40} pattern="[a-z0-9][a-z0-9._]*" dir="ltr" autoComplete="username" className="md:max-w-sm" aria-invalid={Boolean(e.username)} />
-                    </Field>
-                    <Field id="r-password" label="كلمة المرور" hint={`${toArabicDigits(PASSWORD_MIN)} أحرف على الأقل، منها حرف لاتيني ورقم.`} error={e.password} required>
-                      <PasswordInput id="r-password" name="password" required minLength={PASSWORD_MIN} dir="ltr" autoComplete="new-password" aria-invalid={Boolean(e.password)} />
-                    </Field>
-                    <Field id="r-confirm" label="تأكيد كلمة المرور" error={e.confirmPassword} required>
-                      <PasswordInput id="r-confirm" name="confirmPassword" required dir="ltr" autoComplete="new-password" aria-invalid={Boolean(e.confirmPassword)} />
-                    </Field>
+                <div className="mt-6 flex gap-3 rounded-xl border border-primary/25 bg-primary-soft/40 p-5 text-sm leading-[1.9] text-ink">
+                  <KeyRound aria-hidden="true" className="mt-1 size-5 shrink-0 text-primary" strokeWidth={1.75} />
+                  <div>
+                    <p className="font-bold text-brand-ink">الدخول إلى المنصة برقم الترخيص</p>
+                    <p className="mt-1 text-ink-muted">
+                      يُنشأ للجمعية حساب واحد، اسم الدخول فيه رقم الترخيص{" "}
+                      <bdi dir="ltr" className="font-semibold text-ink">
+                        {inv.licenseNumber}
+                      </bdi>{" "}
+                      مع كلمة مرور مؤقتة تصلكم بعد اعتماد الطلب وتُغيّرونها عند أول دخول. لا حاجة إلى اختيار اسم مستخدم.
+                    </p>
                   </div>
                 </div>
               </section>
 
-              {/* Step 3: values, pledge and review */}
-              <section data-step="3" hidden={step !== 3} className="fade-up">
-                <p className="leading-[1.9] text-ink-muted">تعمل الجمعيات في المنصة وفق قيم الرئاسة في خدمة الحرمين الشريفين وقاصديهما.</p>
+              {/* Step 4: letter, values, pledge and review */}
+              <section data-step="4" hidden={step !== 4} className="fade-up">
+                <div data-error={e.letter ? "true" : undefined} tabIndex={e.letter ? -1 : undefined}>
+                  <FileUploader
+                    label="الخطاب"
+                    accept=".pdf,application/pdf"
+                    maxMb={LETTER_MAX_MB}
+                    endpoint={`/api/registration/letter?t=${encodeURIComponent(link?.token ?? "")}`}
+                    inputName="letter.uploadId"
+                    types={`ملف ${ltr("PDF")} فقط`}
+                    error={e.letter}
+                    onUploadChange={setLetterId}
+                  />
+                </div>
+
+                <p className="mt-7 leading-[1.9] text-ink-muted">تعمل الجمعيات في المنصة وفق قيم الرئاسة في خدمة الحرمين الشريفين وقاصديهما.</p>
                 <ul className="mt-5 grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
                   {values.map((v) => (
                     <li key={v.number} className="flex gap-3 rounded-lg border border-line bg-surface-muted p-3.5">
@@ -389,7 +651,7 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
                   ))}
                 </ul>
 
-                <Summary data={summary} />
+                <Summary data={summary} invite={inv} site={site} places={places} />
 
                 <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border-2 border-accent/40 bg-accent-soft/60 p-5">
                   <input type="checkbox" name="pledge" required className="mt-1 size-5 shrink-0 accent-[var(--primary)]" aria-invalid={Boolean(e.pledge)} />
@@ -405,6 +667,8 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
                   </span>
                 </label>
               </section>
+                </>
+              ) : null}
             </div>
 
             <footer className="flex flex-wrap items-center justify-between gap-3 rounded-b-2xl border-t border-line bg-surface-muted px-6 py-4 sm:px-8">
@@ -414,20 +678,21 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
                   السابق
                 </Button>
               ) : (
-                <Link href="/login" className="text-sm font-medium text-primary hover:underline">
-                  لدى جمعيتكم حساب؟ تسجيل الدخول
-                </Link>
+                <span />
               )}
               {/* Separate keys: if React reused the "next" button as the submit button, the click that
                   opens the last step would also submit the form, and the browser would jump down to
                   the unticked pledge to report it. */}
+              {filled ? null : (
+                <p className="t-caption ms-auto">{step === STEPS.length - 1 ? "أرفقوا الخطاب وأكّدوا التعهد لإرسال الطلب." : "أكملوا الحقول المطلوبة للمتابعة."}</p>
+              )}
               {step < STEPS.length - 1 ? (
-                <Button key="next" variant={step === 0 ? "gold" : "primary"} size="lg" onClick={next} disabled={checking}>
+                <Button key="next" variant={step === 0 ? "gold" : "primary"} size="lg" onClick={next} disabled={checking || !filled}>
                   {checking ? "جارٍ التحقق…" : step === 0 ? "ابدأ التسجيل" : "التالي"}
                   {checking ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <ArrowLeft aria-hidden="true" />}
                 </Button>
               ) : (
-                <Button key="submit" type="submit" size="lg" disabled={pending}>
+                <Button key="submit" type="submit" size="lg" disabled={pending || !filled}>
                   {pending ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Send aria-hidden="true" />}
                   {pending ? "جارٍ إرسال الطلب…" : "إرسال طلب التسجيل"}
                 </Button>
@@ -437,7 +702,7 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
         </div>
       </div>
       <p className="mx-auto max-w-[1360px] px-4 pb-10 text-center text-xs text-ink-subtle sm:px-8">
-        تتابعون الطلب بعد إرساله من{" "}
+        تتابعون الطلب بعد إرساله برقم الطلب ورقم الترخيص من{" "}
         <Link href="/register/status" className="font-semibold text-primary hover:underline">
           صفحة متابعة طلب التسجيل
         </Link>
@@ -447,27 +712,64 @@ export function RegistrationJourney({ vision, values, objectives }: { vision: st
   );
 }
 
-function Summary({ data }: { data: Record<string, string> }) {
-  const rows: [string, string | undefined][] = [
-    ["الجمعية", data.name],
-    ["رقم الترخيص", data.licenseNumber],
-    ["التصنيف", data.classification],
-    ["الموقع", [data.city, data.region].filter(Boolean).join("، ")],
-    ["هاتف الجمعية", data.contactPhone],
-    ["المسؤول", data.officerName],
-    ["جوال المسؤول", data.officerPhone],
-    ["اسم المستخدم", data.username],
-  ];
+type LockedRow = [label: string, value: ReactNode, ltr?: boolean];
+
+/** Fields the super admin (or a self-registering association, on the first step) entered: shown, not editable. */
+function Locked({ rows, note, className, self }: { rows: LockedRow[]; note?: string; className?: string; self?: boolean }) {
   return (
-    <div className="mt-6 rounded-xl border border-line">
-      <p className="border-b border-line px-5 py-3 text-sm font-bold text-ink">مراجعة البيانات قبل الإرسال</p>
-      <dl className="grid gap-x-8 gap-y-3 p-5 sm:grid-cols-2">
-        {rows.map(([k, v]) => (
-          <div key={k}>
-            <dt className="text-xs text-ink-subtle">{k}</dt>
-            <dd className="mt-0.5 text-sm font-semibold text-ink" dir={k === "اسم المستخدم" ? "ltr" : undefined}>{v ? (k === "اسم المستخدم" ? v : toArabicDigits(v)) : "—"}</dd>
+    <div className={cn("rounded-xl border border-line bg-surface-muted px-5 py-4", className)}>
+      <p className="mb-3 flex items-center gap-2 text-xs font-medium text-ink-subtle">
+        <Lock aria-hidden="true" className="size-3.5" strokeWidth={1.75} />
+        {self ? "أدخلتموها في الخطوة الأولى" : "أدخلتها الوحدة الإشرافية"}
+      </p>
+      <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
+        {rows.map(([label, v, isLtr]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-ink-subtle">{label}</dt>
+            <dd className="mt-0.5 break-words text-sm font-semibold text-ink">{isLtr ? <bdi dir="ltr">{v}</bdi> : v}</dd>
           </div>
         ))}
+      </dl>
+      {note ? <p className="t-caption mt-3">{note}</p> : null}
+    </div>
+  );
+}
+
+function Summary({ data, invite, site, places, title = "مراجعة البيانات قبل الإرسال" }: { data: Record<string, string>; invite: InviteData; site: ServiceSite | ""; places: string[]; title?: string }) {
+  const rows: [string, string | null | undefined, boolean?][] = [
+    ["الجمعية", invite.name],
+    ["رقم الترخيص (اسم الدخول)", invite.licenseNumber, true],
+    ["البريد الإلكتروني", invite.contactEmail, true],
+    ["التصنيف", data.classification === OTHER_CLASSIFICATION ? data.classificationOther : data.classification],
+    ["هاتف الجمعية", data.contactPhone, true],
+    ["موقع تقديم الخدمة", site ? `${SERVICE_SITES[site].mosque} — ${SERVICE_SITES[site].city}` : null],
+    ["مسؤول الجمعية", invite.officerName],
+    ["رقم هوية المسؤول", data.officerNationalId, true],
+    ["جوال المسؤول", data.officerPhone, true],
+  ];
+  const placeNames = site ? placeLabels(site, places) : [];
+  return (
+    <div className="mt-6 rounded-xl border border-line">
+      <p className="border-b border-line px-5 py-3 text-sm font-bold text-ink">{title}</p>
+      <dl className="grid gap-x-8 gap-y-3 p-5 sm:grid-cols-2">
+        {rows.map(([k, v, isLtr]) => (
+          <div key={k}>
+            <dt className="text-xs text-ink-subtle">{k}</dt>
+            <dd className="mt-0.5 text-sm font-semibold text-ink">{v ? isLtr ? <bdi dir="ltr">{v}</bdi> : v : "—"}</dd>
+          </div>
+        ))}
+        <div className="sm:col-span-2">
+          <dt className="text-xs text-ink-subtle">أماكن تقديم الخدمة</dt>
+          <dd className="mt-1 flex flex-wrap gap-1.5">
+            {placeNames.length > 0
+              ? placeNames.map((p) => (
+                  <span key={p} className="rounded-md border border-line bg-surface-muted px-2 py-0.5 text-sm text-ink">
+                    {p}
+                  </span>
+                ))
+              : "—"}
+          </dd>
+        </div>
       </dl>
     </div>
   );
@@ -475,6 +777,5 @@ function Summary({ data }: { data: Record<string, string> }) {
 
 /** How many of the errors belong to the fields of a step. */
 function stepErrorCount(errors: FieldErrors, step: number): number {
-  return Object.keys(errors).filter((k) => REGISTRATION_FIELD_STEP[k] === step).length;
+  return Object.keys(errors).filter((k) => (step === 0 ? BASE_FIELDS.includes(k) : REGISTRATION_FIELD_STEP[k] === step)).length;
 }
-

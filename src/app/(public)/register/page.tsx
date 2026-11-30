@@ -6,9 +6,11 @@ import { getPublicHome } from "@/server/services/public-site";
 
 export const metadata: Metadata = {
   title: "تسجيل جمعية",
-  description: "انضموا إلى منصة رفادة: سجّلوا جمعيتكم لتقديم برامجها ومشروعاتها في خدمة قاصدي الحرمين الشريفين.",
+  description: "تسجيل جمعية خيرية أو تطوعية في منصة الوحدة الإشرافية، ومراجعة الطلب قبل تفعيل الحساب.",
 };
 
+// Associations may register themselves again (owner's request, D-153): the same journey as the
+// unit's links (D-149), its first step asking for the base fields.
 export default function RegisterPage() {
   return (
     <Suspense
@@ -26,11 +28,5 @@ export default function RegisterPage() {
 
 async function Journey() {
   const home = await getPublicHome();
-  return (
-    <RegistrationJourney
-      vision={home.vision}
-      values={home.values}
-      objectives={home.objectives}
-    />
-  );
+  return <RegistrationJourney vision={home.vision} values={home.values} objectives={home.objectives} />;
 }

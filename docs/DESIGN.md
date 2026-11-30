@@ -1,8 +1,8 @@
 # Design system
 
-The approved visual design for Rifada is the **design handoff v2** (`design_handoff_rifada_platform`,
-private material, see docs/ONBOARDING.md), aligned with prh.gov.sa: official greens, the gold of the
-Rifada logo, cool neutrals, the gov.sa banner and a white header carrying both logos. It replaced
+The approved visual design is the **design handoff v2** (`design_handoff_rifada_platform`,
+private material, see docs/ONBOARDING.md), aligned with prh.gov.sa: official greens, gold, cool
+neutrals, the gov.sa banner and a white header carrying the logo and the unit's name (D-133). It replaced
 direction C (Heritage panel) on 2026-10-25 at the owner's request (D-092). Every screen, including
 those built in later phases, follows this document.
 
@@ -151,7 +151,7 @@ the chart palette kept its earlier colour-blind-checked values.
 
 ## Brand motifs
 
-- **Ogee arch** of the Rifada logo (`<ArchOutline>` in `src/components/brand/arch.tsx`, `.arch-mask`
+- **Ogee arch** (`<ArchOutline>` in `src/components/brand/arch.tsx`, `.arch-mask`
   in `globals.css`): faint outline at the end of the page head (7%), the login hero and the green
   home bands; photographs on the home page are framed by it. Not on key figures (D-095).
 - **Gold diamond** (`<Diamond>`) as eyebrow and section marker.
@@ -172,7 +172,7 @@ signed-in pages the white header and the green bar **stick to the top together**
 1. **Gov banner** (`<GovBar>`, 38px): Saudi flag, «موقع حكومي رسمي تابع لحكومة المملكة العربية
    السعودية», the «كيف تتحقق» toggle opening the gov.sa and HTTPS explanations, and today's Hijri date.
 2. **Header** (`<SiteHeader>`, white, sticky, 88px; 72px below sm): the platform's identity leads
-   at the start (Rifada logo 52px and «منصة رفادة» with the unit line, text from lg); theme
+   at the start (the Presidency's logo 52px and «الوحدة الإشرافية على المنظمات غير الربحية», text from lg; D-133); theme
    toggle, the user chip (rounded-square initial, name, role or association) and sign out follow
    at the end. The Presidency's logo is no longer in the header (owner's request, 2026-10-28,
    replacing D-095): its white version sits in the public footer under «الرئاسة». Below lg the drawer button sits at the start. The login and public pages use
@@ -200,7 +200,7 @@ signed-in pages the white header and the green bar **stick to the top together**
 ## Page head
 
 - `<PageBand>` (historical name) is the white page head, full width with side padding: eyebrow
-  with a gold diamond, title in brand green, optional lead (max 680px) and actions at the end, and the faint arch at the end. Inside it
+  with a gold diamond, title in brand green, optional lead (max 680px) and actions at the end, and the faint ogee arch (`<ArchOutline>`, D-134) at the end. Inside it
   `.page-head` remaps the on-band colours to ink, so actions and eyebrows written for the former
   green band stay legible; `.band-scope` restores them on green elements inside it.
 - **Key figures** (`<BandFigures>`) follow the head on the canvas as a row of identical white cards
@@ -274,7 +274,7 @@ signed-in pages the white header and the green bar **stick to the top together**
 Sections in order (`src/app/(public)/page.tsx`, `src/components/home/home-sections.tsx`):
 
 1. **Hero** (green, pattern): the Presidency's name, the unit's name, the strategy's motto
-   «مباركًا وهدًى للعالمين», what Rifada is, login and registration buttons, key figures
+   «مباركًا وهدًى للعالمين», what the platform is, login and registration buttons, key figures
    counted from the database (programmes, available initiatives, objectives, values), and the
    **leadership statements** one at a time (D-096): portrait in a gold ring with an arc, the
    statement, honorific, name and title, rotating every seven seconds with dots and a pause
@@ -381,21 +381,17 @@ these rules on top (`src/components/association/`).
 - Big status numbers above the table (as in C) acting as filters; a search and filter row;
   numbered pagination; initial circles beside supervisor names; status as dot plus text; medium row
   density.
-- **Row actions:** for requests under review, approve / return / reject icons appear on hover or
-  keyboard focus (always visible on touch), only for the responsible supervisor and the unit
-  manager.
-- **Confirmation modal** (centred) for every action: request title and reference, the chosen
-  action, a required reason field for return and reject, cancel and confirm (confirm coloured by
-  action). Esc closes.
-- **Bulk actions:** a leading checkbox column; when rows are selected a bar appears with
-  اعتماد المحدد / إعادة للتعديل / رفض, plus إعادة إسناد to a supervisor for the unit manager only.
-  - Return and reject need one reason, applied to every selected request.
-  - The same centred modal shows the count and the selected titles.
-  - Every request still gets its own status-history and audit entry.
-  - Only in-review requests inside the user's scope are selectable; the server re-checks and
-    reports out-of-scope or non-review requests as skipped.
-  - If some fail, the others proceed and a result summary lists the skipped ones.
-  - Maximum 25 per bulk action, adjustable in settings (Phase 2).
+- **Rows (D-130):** the whole row opens the request (and every navigating table works the same way:
+  `<Tr linked>` with the row's main link given `ROW_LINK`; other controls in the row sit above it).
+  No sort arrows in column headers. A row with something the viewer has not seen since their last
+  visit starts with a soft-pulsing green «جديد» (`NewBadge`).
+- **No checkboxes, bulk actions or row decision icons (D-130):** decisions are taken on the request
+  page, one request at a time, in the centred confirmation modal (request title and reference, the
+  chosen action, a required reason for return and reject).
+- **Status figures:** the first («الكل») is green until another is chosen; the chosen one is green
+  (`featured`). Staff have a «بعد التعديل» figure for requests the association sent back after edits.
+- **Dates** in tables and timelines show the time (D-130); only calendar dates (a project's start and
+  end) are date-only.
 
 ## Request detail (Phase 3)
 

@@ -1,9 +1,8 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { refresh as refreshRouter, revalidatePath } from "next/cache";
 import { DECISIONS, type Decision } from "@/lib/requests";
 import { draftFromForm } from "@/lib/validation/requests";
-import { reassignRequests } from "@/server/services/requests/assignment";
 import { addAttachmentVersion, attachOwnFile, attachRequirementFile, removeDraftAttachment } from "@/server/services/requests/attachments";
 import { addComment } from "@/server/services/requests/comments";
 import { decideRequests } from "@/server/services/requests/decisions";
@@ -17,7 +16,7 @@ import {
   type EvaluationEditInput,
   type EvaluationInput,
 } from "@/server/services/requests/review";
-import { submitRequest } from "@/server/services/requests/submit";
+import { checkRequestCompleteness, submitRequest } from "@/server/services/requests/submit";
 import { asAdmin as asUser, fromRefusal } from "./admin/guard";
 import { INVALID_MESSAGE } from "./admin/state";
 import type { RequestFormState } from "./requests-state";
@@ -32,6 +31,8 @@ const MAX_IDS = 100;
 function refresh() {
   // Request data appears on lists, detail pages and dashboards of every role.
   revalidatePath("/", "layout");
+  // And the page that sent the action re-renders with the new state at once (owner's review, D-130).
+  refreshRouter();
 }
 
 const str = (formData: FormData, name: string) => {
@@ -103,6 +104,16 @@ export async function submitRequestAction(id: string, _prev: RequestFormState, f
   });
 }
 
+/** What the completeness check would still refuse in a saved draft, so the form can hold «التالي» on an incomplete step. */
+export async function checkRequestAction(id: string): Promise<RequestFormState> {
+  return asUser<RequestFormState>(async (user) => {
+    if (!ID.test(id)) return { ok: false, message: INVALID_MESSAGE };
+    const missing = await checkRequestCompleteness(user, id);
+    if (!missing) return { ok: false, message: INVALID_MESSAGE };
+    return { ok: true, missing };
+  });
+}
+
 export async function discardDraftAction(id: string): Promise<RequestFormState> {
   return asUser<RequestFormState>(async (user) => {
     if (!ID.test(id)) return { ok: false, message: INVALID_MESSAGE };
@@ -165,7 +176,7 @@ export async function decideAction(requestIds: string[], decision: Decision, rea
   });
 }
 
-/** «تقييم واعتماد» by the assigned supervisor: criteria, note, password; sealed by the server (D-116, D-122). */
+/** The assigned supervisor's evaluation and recommendation: criteria, note, password; sealed by the server (D-116, D-122). */
 export async function evaluateAction(requestId: string, input: EvaluationInput): Promise<RequestFormState> {
   return asUser<RequestFormState>(async (user) => {
     if (!ID.test(requestId) || typeof input !== "object" || input === null) return { ok: false, message: INVALID_MESSAGE };
@@ -199,26 +210,16 @@ export async function editEvaluationAction(requestId: string, input: EvaluationE
   });
 }
 
-/** The programme and initiatives of a request under review (D-116). */
-export async function changeScopeAction(requestId: string, programId: string, initiativeIds: string[], note: string): Promise<RequestFormState> {
+/** The programmes (the main one first) and initiatives of a request under review (D-116, 2026-11-12). */
+export async function changeScopeAction(requestId: string, programIds: string[], initiativeIds: string[], note: string): Promise<RequestFormState> {
   return asUser<RequestFormState>(async (user) => {
     const list = Array.isArray(initiativeIds) ? ids(initiativeIds) : null;
-    if (!ID.test(requestId) || !ID.test(programId) || !list || typeof note !== "string") return { ok: false, message: INVALID_MESSAGE };
-    const r = await changeRequestScope(user, requestId, { programId, initiativeIds: list, note });
+    const programs = Array.isArray(programIds) ? ids(programIds) : null;
+    if (!ID.test(requestId) || !programs?.length || !list || typeof note !== "string") return { ok: false, message: INVALID_MESSAGE };
+    const r = await changeRequestScope(user, requestId, { programIds: programs, initiativeIds: list, note });
     if (!r.ok) return fromRefusal(r);
     refresh();
     return { ok: true };
-  });
-}
-
-export async function reassignAction(requestIds: string[], toUserId: string, reason: string): Promise<RequestFormState> {
-  return asUser<RequestFormState>(async (user) => {
-    const list = ids(requestIds);
-    if (!list || !ID.test(toUserId) || typeof reason !== "string") return { ok: false, message: INVALID_MESSAGE };
-    const r = await reassignRequests(user, list, toUserId, reason);
-    if (!r.ok) return fromRefusal(r);
-    refresh();
-    return { ok: true, outcome: r.outcome };
   });
 }
 

@@ -7,7 +7,7 @@ import { PageBand } from "@/components/layout/page-band";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
 import { InitiativeForm } from "@/components/taxonomy/entity-forms";
 import { buttonClasses } from "@/components/ui/button";
-import { Panel } from "@/components/ui/surface";
+import { FormPage } from "@/components/layout/form-page";
 import { toArabicDigits } from "@/lib/format";
 import { requireUser } from "@/server/auth/session";
 import { can } from "@/server/authz/permissions";
@@ -41,7 +41,18 @@ export default async function NewInitiativePage({ params }: PageProps<"/admin/ta
         }
       />
       <PageBody>
-        <Panel className="max-w-3xl p-6">
+        <FormPage
+          title="بيانات المبادرة"
+          description={`تُضاف إلى البرنامج ${toArabicDigits(program.number)}: ${program.name}.`}
+          guide={{
+            title: "من الإضافة إلى الاستعمال",
+            steps: [
+              { title: "بيانات المبادرة", text: "رقمها داخل البرنامج واسمها ووصفها." },
+              { title: "الأهداف الإستراتيجية", text: "بعد الحفظ حدّد ارتباطها بالأهداف من صفحتها." },
+              { title: "في طلبات الجمعيات", text: "تظهر للجمعيات تحت برنامجها ما دامت نشطة." },
+            ],
+          }}
+        >
           {program.archivedAt ? (
             <p className="text-sm text-ink-muted">البرنامج مؤرشف؛ استعده أولًا لإضافة مبادرات إليه.</p>
           ) : (
@@ -52,7 +63,7 @@ export default async function NewInitiativePage({ params }: PageProps<"/admin/ta
               defaults={{ number: String(next), name: "", description: "", sourceNote: "" }}
             />
           )}
-        </Panel>
+        </FormPage>
       </PageBody>
     </>
   );

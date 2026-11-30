@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, ChevronRight, Headset, X } from "lucide-react";
+import { ArrowLeft, ChevronRight, Headset, MessageSquare, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -13,29 +13,33 @@ type Topic = { question: string; answer: string[]; action?: { label: string; hre
 // Answers restate what the public pages already say; nothing here is a new promise.
 const TOPICS: Topic[] = [
   {
-    question: "كيف أسجّل جمعيتي في المنصة؟",
+    question: "كيف تنضم جمعيتي إلى المنصة؟",
     answer: [
-      "التسجيل خمس خطوات: الترحيب، ثم بيانات الجمعية، ثم مجالات العمل ضمن برامج الرئاسة، ثم بيانات المسؤول والحساب، وأخيرًا القيم والتعهد.",
-      "يستغرق نحو خمس دقائق.",
+      "سجّلوا جمعيتكم من «تسجيل جمعية»: تُدخلون البيانات الأساسية، ثم تستكملون بيانات الجمعية وترفقون الخطاب.",
+      "تراجع الوحدة الإشرافية الطلب، وعند اعتماده يُفعَّل حساب الجمعية وتدخلون برقم الترخيص وكلمة المرور. تابعوا الطلب برقمه ورقم الترخيص.",
     ],
-    action: { label: "ابدأ التسجيل", href: "/register" },
+    action: { label: "تسجيل جمعية", href: "/register" },
   },
   {
-    question: "ما الذي أجهّزه قبل البدء؟",
+    question: "كيف أدخل إلى المنصة؟",
+    answer: ["ادخلوا باسم المستخدم وكلمة المرور اللذين وصلاكم من إدارة المنصة. عند أول دخول تُطلب منكم كلمة مرور جديدة."],
+    action: { label: "تسجيل الدخول", href: "/login" },
+  },
+  {
+    question: "كيف أقدّم طلبًا لمشروع أو برنامج؟",
     answer: [
-      "رقم ترخيص الجمعية من المركز الوطني لتنمية القطاع غير الربحي، وبيانات التواصل الرسمية للجمعية، وبيانات مسؤول الجمعية الذي يدير حسابها، وبرامج الرئاسة التي تعمل جمعيتكم في مجالها.",
+      "بعد الدخول اختاروا «تقديم طلب جديد»: تكتبون بيانات المشروع خطوة خطوة، وتُرفقون ملفاته الداعمة، ثم ترسلونه إلى الوحدة الإشرافية.",
+      "يُحفظ الطلب مسودة أثناء كتابته، فيمكنكم إكماله لاحقًا من «طلباتي».",
     ],
-    action: { label: "صفحة التسجيل", href: "/register" },
+    action: { label: "تسجيل الدخول", href: "/login" },
   },
   {
-    question: "متى يُفعَّل حساب الجمعية؟",
-    answer: ["تراجع الوحدة الإشرافية طلب التسجيل قبل تفعيل الحساب. عند الاعتماد يظهر رابط الدخول في صفحة متابعة الطلب، وعند الرفض يظهر السبب."],
-    action: { label: "متابعة طلب التسجيل", href: "/register/status" },
-  },
-  {
-    question: "كيف أتابع طلب التسجيل؟",
-    answer: ["أدخلوا رقم الطلب الذي ظهر لكم بعد الإرسال ورقم ترخيص الجمعية في صفحة متابعة الطلب."],
-    action: { label: "متابعة طلب التسجيل", href: "/register/status" },
+    question: "كيف أتابع طلباتي؟",
+    answer: [
+      "تظهر حالة كل طلب في «طلباتي»، وتصلكم إشعارات عند مراجعته أو إعادته للتعديل أو صدور القرار.",
+      "ويمكنكم مراسلة الوحدة الإشرافية من صفحة الطلب نفسه.",
+    ],
+    action: { label: "تسجيل الدخول", href: "/login" },
   },
   {
     question: "نسيت كلمة المرور",
@@ -80,7 +84,7 @@ export function SupportWidget() {
           ref={panelRef}
           id="support-panel"
           role="dialog"
-          aria-label="مساعد رفادة"
+          aria-label="مساعد المنصة"
           tabIndex={-1}
           className="fade-up flex max-h-[min(34rem,calc(100dvh-7rem))] w-[min(22rem,calc(100vw-2.5rem))] flex-col overflow-hidden rounded-2xl border border-line bg-surface shadow-2 outline-none"
         >
@@ -91,8 +95,8 @@ export function SupportWidget() {
                 <Headset aria-hidden="true" className="size-5" strokeWidth={1.75} />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="font-bold">مساعد {brand.productName}</p>
-                <p className="text-xs text-band-ink-muted">إجابات سريعة عن التسجيل والدخول</p>
+                <p className="font-bold">مساعد المنصة</p>
+                <p className="text-xs text-band-ink-muted">إجابات سريعة عن الدخول وتقديم الطلبات</p>
               </div>
               <button
                 type="button"
@@ -166,13 +170,13 @@ export function SupportWidget() {
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
         aria-controls={open ? "support-panel" : undefined}
-        aria-label={open ? "إغلاق المساعد" : "فتح مساعد رفادة"}
         className={cn(
-          "group relative flex size-14 items-center justify-center rounded-full bg-band text-band-gold shadow-2 ring-4 ring-band-gold/25 transition-transform hover:-translate-y-0.5",
+          // A labelled pill (owner's review, D-130): «المساعدة» says what it is without guessing at an icon.
+          "inline-flex h-12 items-center gap-2 rounded-full border border-gold-action bg-band px-5 text-[0.9375rem] font-bold text-band-ink shadow-2 transition-transform hover:-translate-y-0.5",
         )}
       >
-        {open ? <X aria-hidden="true" className="size-6" /> : <Headset aria-hidden="true" className="size-6" strokeWidth={1.75} />}
-        {!open ? <span aria-hidden="true" className="absolute top-1 start-1 size-3 rounded-full border-2 border-band bg-band-gold" /> : null}
+        {open ? <X aria-hidden="true" className="size-5" /> : <MessageSquare aria-hidden="true" className="size-5" strokeWidth={1.75} />}
+        {open ? "إغلاق" : "المساعدة"}
       </button>
     </div>
   );

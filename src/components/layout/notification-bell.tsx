@@ -27,7 +27,7 @@ const subscribePermission = (l: () => void) => {
 function systemNotify(item: BellItem) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted" || !document.hidden) return;
   try {
-    const n = new Notification(item.title, { body: item.body ?? undefined, icon: "/brand/rifada-logo-color.png", tag: item.id, lang: "ar", dir: "rtl" });
+    const n = new Notification(item.title, { body: item.body ?? undefined, icon: "/brand/prh-logo.png", tag: item.id, lang: "ar", dir: "rtl" });
     n.onclick = () => {
       window.focus();
       if (item.link) window.location.assign(item.link);
@@ -61,6 +61,9 @@ export function NotificationBell({ items: initialItems, unread: initialUnread }:
       const arrived = next.items.filter((n) => !n.read && !seen.current.has(n.id));
       for (const n of next.items) seen.current.add(n.id);
       if (!next.fresh) return;
+      // Something changed for this user (a decision, a message): the open page shows it without a
+      // manual reload (owner's review, D-130).
+      if (arrived.length) router.refresh();
       const latest = arrived[0];
       if (latest) {
         toast(latest.title, { description: latest.body ?? undefined, tone: "info" });
@@ -68,7 +71,7 @@ export function NotificationBell({ items: initialItems, unread: initialUnread }:
       }
     });
     return () => source.close();
-  }, []);
+  }, [router]);
 
   function markRead(id?: string) {
     startTransition(async () => {
