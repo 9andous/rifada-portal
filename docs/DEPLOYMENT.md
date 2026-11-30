@@ -27,8 +27,12 @@ clone makes sure no stray local files end up in the image either.
 
 ```bash
 git clone <repo-url> rifada-portal && cd rifada-portal
-docker build -t rifada-portal:<version> .
+docker build --pull -t rifada-portal:<version> .
 ```
+
+`--pull` fetches the current `node:24-bookworm-slim` base so OS and OpenSSL security updates are
+included. For reproducible builds, pin the base image by digest (`FROM node:24-bookworm-slim@sha256:…`)
+and update the pin with Renovate or Dependabot.
 
 ## 3. Environment variables
 
