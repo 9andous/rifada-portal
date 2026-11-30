@@ -324,7 +324,7 @@ export const FOUNDATION_SPECS: Spec[] = [
       ...m3,
       budget: 260000,
     },
-    plan: { state: "DECIDED", ageDays: 10, recommendation: "return", recommendationReason: "لم تُحدَّد الجهة المالكة لموقع الحفل ولا مصفوفة المسؤولية فيه.", unmet: ["responsibilities"], decision: "return", reason: "يرجى تحديد موقع المناسبة والجهة المالكة له وإرفاق مصفوفة المسؤوليات، ثم إعادة التقديم." },
+    plan: { state: "DECIDED", ageDays: 10, recommendation: "return", recommendationReason: "لم تُحدَّد الجهة المالكة لموقع الحفل ولا مصفوفة المسؤولية فيه.", unmet: ["impact"], decision: "return", reason: "يرجى تحديد موقع المناسبة والجهة المالكة له وإرفاق مصفوفة المسؤوليات، ثم إعادة التقديم." },
   },
   {
     officer: FOUNDATION,
@@ -587,7 +587,7 @@ export const EXTRA_SPECS: Spec[] = [
       partners: ["مراكز الأحياء بمكة المكرمة"],
       budget: 88000,
     },
-    plan: { state: "WITH_MANAGER", ageDays: 1, recommendation: "reject", reason: "لم تحدد الخطة الأوقات والمسارات، وقد يتعارض النشاط مع تنظيم صحن المطاف.", unmet: ["sanctity", "responsibilities"] },
+    plan: { state: "WITH_MANAGER", ageDays: 1, recommendation: "reject", reason: "لم تحدد الخطة الأوقات والمسارات، وقد يتعارض النشاط مع تنظيم صحن المطاف.", unmet: ["sanctity", "impact"] },
   },
   {
     officer: "sakina",

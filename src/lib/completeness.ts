@@ -60,6 +60,9 @@ export type CompletenessInput = {
     /** The programme and initiatives the association chose (D-151); left out for callers that do not check them. */
     program?: { name: string; available: boolean } | null;
     initiatives?: readonly { name: string; available: boolean }[];
+    /** Programmes besides the main one, of the chosen initiatives (2026-11-12); and whether the main one has an initiative. */
+    otherPrograms?: readonly { name: string; available: boolean }[];
+    mainProgramHasInitiative?: boolean;
     /** What the association wrote for a type that asks for it (D-151). */
     requestTypeDetail?: string | null;
   };
@@ -102,7 +105,11 @@ export function checkCompleteness(input: CompletenessInput): MissingItem[] {
     if (!a.program) add("program_missing", "programId", "البرنامج مطلوب.");
     else if (!a.program.available) add("program_unavailable", "programId", `البرنامج ${quoted(a.program.name)} غير متاح حاليًا؛ اختاروا برنامجًا آخر.`);
     else if (!a.initiatives?.length) add("initiatives_missing", "initiativeIds", "اختاروا مبادرة واحدة على الأقل.");
-    else for (const i of a.initiatives.filter((x) => !x.available)) add("initiative_unavailable", "initiativeIds", `المبادرة ${quoted(i.name)} غير متاحة حاليًا؛ ألغوا اختيارها.`);
+    else {
+      if (a.mainProgramHasInitiative === false) add("initiatives_missing", "initiativeIds", `اختاروا مبادرة واحدة على الأقل من البرنامج ${quoted(a.program.name)}.`);
+      for (const p of (a.otherPrograms ?? []).filter((x) => !x.available)) add("program_unavailable", "programId", `البرنامج ${quoted(p.name)} غير متاح حاليًا؛ ألغوا اختياره.`);
+      for (const i of a.initiatives.filter((x) => !x.available)) add("initiative_unavailable", "initiativeIds", `المبادرة ${quoted(i.name)} غير متاحة حاليًا؛ ألغوا اختيارها.`);
+    }
   }
 
   const g = input.general;

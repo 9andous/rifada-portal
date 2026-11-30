@@ -5,6 +5,7 @@ import { VerifyCodeEntry } from "@/components/verification/code-entry";
 import { VerifyOutcome, VerifyLayout } from "@/components/verification/verify-parts";
 import { Skeleton } from "@/components/ui/surface";
 import { getCurrentUser } from "@/server/auth/session";
+import { clientIp } from "@/server/http/client-ip";
 import { rateLimit } from "@/server/services/rate-limit";
 import { verifyDocument } from "@/server/services/verification";
 
@@ -29,7 +30,7 @@ async function Result({ params }: { params: Promise<{ code: string }> }) {
     // Not a valid escape sequence: checked as typed, and found to be no code.
   }
   const h = await headers();
-  const client = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "local";
+  const client = clientIp(h);
   const result = rateLimit(`verify:${client}`, 30, 10 * 60_000) ? await verifyDocument(raw, await getCurrentUser()) : "limited";
   return (
     <VerifyLayout form={<VerifyCodeEntry initialCode={result !== "limited" && result.state === "valid" ? result.code : raw} />}>

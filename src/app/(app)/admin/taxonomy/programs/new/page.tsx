@@ -6,7 +6,7 @@ import { PageBand } from "@/components/layout/page-band";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
 import { ProgramForm } from "@/components/taxonomy/entity-forms";
 import { buttonClasses } from "@/components/ui/button";
-import { Panel } from "@/components/ui/surface";
+import { FormPage } from "@/components/layout/form-page";
 import { requireUser } from "@/server/auth/session";
 import { can } from "@/server/authz/permissions";
 import { createProgramAction } from "@/server/actions/admin/taxonomy";
@@ -35,9 +35,20 @@ export default async function NewProgramPage() {
         }
       />
       <PageBody>
-        <Panel className="max-w-3xl p-6">
+        <FormPage
+          title="بيانات البرنامج"
+          description="الحقول المعلَّمة بـ* مطلوبة."
+          guide={{
+            title: "من الإضافة إلى الاستعمال",
+            steps: [
+              { title: "بيانات البرنامج", text: "رقمه واسمه، والاسم الرسمي في الوثيقة إن اختلف، ووصفه." },
+              { title: "الأهداف والمبادرات", text: "بعد الحفظ تفتح صفحة البرنامج لتضيف أهدافه ومبادراته." },
+              { title: "المسارات", text: "اربطه بالمسارات من «المسارات» لتختاره الجمعيات في طلباتها." },
+            ],
+          }}
+        >
           <ProgramForm mode="create" action={createProgramAction} defaults={{ number: String(next), name: "", officialName: "", description: "", sortOrder: String(next) }} />
-        </Panel>
+        </FormPage>
       </PageBody>
     </>
   );

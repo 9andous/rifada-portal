@@ -1,5 +1,6 @@
 "use client";
 
+import { toWesternDigits } from "@/lib/validation/admin";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition, type FormEvent } from "react";
@@ -57,8 +58,8 @@ export function LoginForm() {
     const form = new FormData(event.currentTarget);
     setError(null);
     startTransition(async () => {
-      // Association accounts sign in with their email (D-149); staff with their username.
-      const login = String(form.get("username") ?? "").trim();
+      // Associations sign in with their licence number (D-154), typed in any digits; staff with their username; an email still works.
+      const login = toWesternDigits(String(form.get("username") ?? "").trim());
       const password = String(form.get("password") ?? "");
       const { error: authError } = login.includes("@")
         ? await authClient.signIn.email({ email: login.toLowerCase(), password })
@@ -80,7 +81,7 @@ export function LoginForm() {
     <div className="flex flex-col gap-4 short:gap-3">
       <form onSubmit={onSubmit} className="flex flex-col gap-3.5" noValidate>
         {error ? <FormError>{error}</FormError> : null}
-        <Field id="username" label="اسم المستخدم أو البريد الإلكتروني" required>
+        <Field id="username" label="رقم الترخيص أو اسم المستخدم" hint="تدخل الجمعيات برقم الترخيص." required>
           <Input id="username" name="username" autoComplete="username" dir="ltr" required autoFocus className="h-11" />
         </Field>
         <Field id="password" label="كلمة المرور" required>

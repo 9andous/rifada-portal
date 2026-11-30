@@ -11,10 +11,11 @@ import { db } from "@/server/db";
 import { createSeal } from "@/server/seal/seal";
 import { assertCan, fieldRefusal, refuse, type Result } from "@/server/services/admin/common";
 import { audit } from "@/server/services/audit";
+import { rateLimit } from "@/server/services/rate-limit";
 import { notify, recordRequestAction } from "@/server/services/notifications";
 import { availableInitiativeWhere } from "@/server/services/taxonomy";
 import { decideRequests } from "./decisions";
-import { activeManagerIds, recordTakeover, requestRef, statusMap, type Tx } from "./common";
+import { activeManagerIds, recordTakeover, requestRef, statusMap, type Client, type Tx } from "./common";
 
 // The two-step review (D-116, D-139, D-144). Any supervisor of the track evaluates the request against the acceptance
 // criteria, recommends accepting, returning or rejecting it, signs (password re-entered, sealed electronically,
@@ -34,7 +35,8 @@ const MSG = {
   programUnavailable: "البرنامج المختار غير متاح.",
   programOutsideTrack: "البرنامج المختار لا يتبع مسار الطلب.",
   initiativesMissing: "اختر مبادرة واحدة على الأقل.",
-  initiativesUnavailable: "بعض المبادرات المختارة غير متاحة أو لا تتبع البرنامج المختار.",
+  initiativesUnavailable: "بعض المبادرات المختارة غير متاحة أو لا تتبع البرامج المختارة.",
+  initiativeEachProgram: "اختر مبادرة واحدة على الأقل من كل برنامج مختار.",
   unchanged: "لم يتغير البرنامج ولا المبادرات.",
   changed: "تغيّر الطلب قبل تنفيذ الإجراء؛ حدّث الصفحة.",
 } as const;
@@ -69,6 +71,8 @@ export const evaluationSchema = z.object({
 export type EvaluationInput = z.input<typeof evaluationSchema>;
 
 async function passwordMatches(userId: string, password: string): Promise<boolean> {
+  // Same budget as the password change: the signing password must not be guessable from a session.
+  if (!rateLimit(`sign:${userId}`, 5, 5 * 60_000)) return false;
   const account = await db.account.findFirst({ where: { userId, providerId: "credential" }, select: { password: true } });
   return account?.password ? verifyPassword({ hash: account.password, password }) : false;
 }
@@ -212,14 +216,35 @@ export async function evaluateRequest(actor: Actor, id: string, raw: EvaluationI
   });
 }
 
-type ScopeSnapshot = { program: { number: number; name: string } | null; initiatives: { number: number; name: string }[] };
+type ScopeSnapshot = {
+  program: { number: number; name: string } | null;
+  programs: { number: number; name: string }[];
+  initiatives: { number: number; name: string; program: number }[];
+};
 
-async function scopeSnapshot(tx: Tx, programId: string | null, initiativeIds: string[]): Promise<ScopeSnapshot> {
-  const [program, initiatives] = await Promise.all([
-    programId ? tx.program.findUniqueOrThrow({ where: { id: programId }, select: { number: true, name: true } }) : null,
-    tx.initiative.findMany({ where: { id: { in: initiativeIds } }, select: { id: true, number: true, name: true } }),
+/** The programmes (the main one first) and initiatives by number and name, for the log and the association. */
+async function scopeSnapshot(tx: Tx, programIds: string[], initiativeIds: string[]): Promise<ScopeSnapshot> {
+  const [programs, initiatives] = await Promise.all([
+    tx.program.findMany({ where: { id: { in: programIds } }, select: { id: true, number: true, name: true } }),
+    tx.initiative.findMany({ where: { id: { in: initiativeIds } }, select: { id: true, number: true, name: true, program: { select: { number: true } } } }),
   ]);
-  return { program, initiatives: initiativeIds.map((iid) => initiatives.find((i) => i.id === iid)!).map(({ number, name }) => ({ number, name })) };
+  const ordered = programIds.map((pid) => programs.find((p) => p.id === pid)!).map(({ number, name }) => ({ number, name }));
+  return {
+    program: ordered[0] ?? null,
+    programs: ordered,
+    initiatives: initiativeIds.map((iid) => initiatives.find((i) => i.id === iid)!).map(({ number, name, program }) => ({ number, name, program: program.number })),
+  };
+}
+
+/** The request's programmes as stored: the main one, then those of its initiatives. */
+async function requestProgramIds(tx: Client, programId: string | null, initiativeIds: string[]): Promise<string[]> {
+  const rows = initiativeIds.length ? await tx.initiative.findMany({ where: { id: { in: initiativeIds } }, select: { id: true, programId: true } }) : [];
+  const ids = programId ? [programId] : [];
+  for (const iid of initiativeIds) {
+    const pid = rows.find((r) => r.id === iid)?.programId;
+    if (pid && !ids.includes(pid)) ids.push(pid);
+  }
+  return ids;
 }
 
 /** Whether the actor may change the programme and initiatives now (D-116). */
@@ -249,9 +274,11 @@ export async function scopeOptions(actor: Actor, trackId: string | null) {
  * recorded for the staff and audited, and the assigned supervisor is told when the unit manager
  * made it. Files and data stay as they are.
  */
-export async function changeRequestScope(actor: Actor, id: string, input: { programId: string; initiativeIds: string[]; note?: string }): Promise<Result> {
+export async function changeRequestScope(actor: Actor, id: string, input: { programIds: string[]; initiativeIds: string[]; note?: string }): Promise<Result> {
   assertCan(actor, "requests.review");
+  const programIds = [...new Set(input.programIds)];
   const ids = [...new Set(input.initiativeIds)];
+  if (programIds.length === 0) return fieldRefusal("programId", MSG.programUnavailable);
   if (ids.length === 0) return fieldRefusal("initiativeIds", MSG.initiativesMissing);
   const parsedNote = note.safeParse(input.note ?? "");
   if (!parsedNote.success) return fieldRefusal("note", parsedNote.error.issues[0].message);
@@ -273,27 +300,31 @@ export async function changeRequestScope(actor: Actor, id: string, input: { prog
   if (!request) return refuse(MSG.unavailable);
   const statusKey = request.statusId === statuses.UNDER_REVIEW.id ? "UNDER_REVIEW" : "OTHER";
   if (!canChangeScope(actor, { statusKey, reviewStage: request.reviewStage, trackId: request.trackId })) return refuse(MSG.scopeNotAllowed);
-  const program = await db.program.findFirst({
-    where: { id: input.programId, archivedAt: null, isActive: true },
+  // Several programmes may be chosen (owner's review, 2026-11-12), each of the request's track and
+  // each with at least one of its initiatives; the first is the main one.
+  const programs = await db.program.findMany({
+    where: { id: { in: programIds }, archivedAt: null, isActive: true },
     select: { id: true, tracks: { where: { trackId: request.trackId ?? "" }, select: { trackId: true } } },
   });
-  if (!program) return fieldRefusal("programId", MSG.programUnavailable);
-  if (program.tracks.length === 0) return fieldRefusal("programId", MSG.programOutsideTrack);
-  const found = await db.initiative.count({ where: { id: { in: ids }, programId: program.id, ...availableInitiativeWhere } });
-  if (found !== ids.length) return fieldRefusal("initiativeIds", MSG.initiativesUnavailable);
+  if (programs.length !== programIds.length) return fieldRefusal("programId", MSG.programUnavailable);
+  if (programs.some((p) => p.tracks.length === 0)) return fieldRefusal("programId", MSG.programOutsideTrack);
+  const chosen = await db.initiative.findMany({ where: { id: { in: ids }, programId: { in: programIds }, ...availableInitiativeWhere }, select: { programId: true } });
+  if (chosen.length !== ids.length) return fieldRefusal("initiativeIds", MSG.initiativesUnavailable);
+  if (programIds.some((pid) => !chosen.some((i) => i.programId === pid))) return fieldRefusal("initiativeIds", MSG.initiativeEachProgram);
   const beforeIds = request.initiatives.map((l) => l.initiativeId);
-  if (request.programId === program.id && beforeIds.join() === ids.join()) return refuse(MSG.unchanged);
+  const beforePrograms = await requestProgramIds(db, request.programId, beforeIds);
+  if (beforePrograms.join() === programIds.join() && beforeIds.join() === ids.join()) return refuse(MSG.unchanged);
 
   return db.$transaction(async (tx) => {
-    const before = await scopeSnapshot(tx, request.programId, beforeIds);
+    const before = await scopeSnapshot(tx, beforePrograms, beforeIds);
     const updated = await tx.request.updateMany({
       where: { id, statusId: statuses.UNDER_REVIEW.id, reviewStage: request.reviewStage, programId: request.programId },
-      data: { programId: program.id, initiativeId: ids[0] },
+      data: { programId: programIds[0], initiativeId: ids[0] },
     });
     if (updated.count !== 1) return refuse(MSG.changed);
     await tx.requestInitiative.deleteMany({ where: { requestId: id } });
     await tx.requestInitiative.createMany({ data: ids.map((initiativeId, sortOrder) => ({ requestId: id, initiativeId, sortOrder })) });
-    const after = await scopeSnapshot(tx, program.id, ids);
+    const after = await scopeSnapshot(tx, programIds, ids);
     await tx.requestScopeChange.create({ data: { requestId: id, actorId: actor.id, before, after, note: parsedNote.data } });
     await recordRequestAction(tx, actor.id, id);
     await audit({ actorId: actor.id, action: "request.scope_changed", entityType: "Request", entityId: id, before, after: { ...requestRef(request), ...after, note: parsedNote.data } }, tx);

@@ -17,6 +17,8 @@ import { requestTypeLabel } from "@/lib/requests";
 import { acceptAttribute } from "@/lib/uploads";
 import { workingDaysBetween } from "@/lib/working-days";
 import type { RequestDetail } from "@/server/services/requests/read";
+import { GoalsTable, TargetGroupsTable } from "@/components/requests/structured-lists";
+import { ProgramList } from "@/components/requests/program-list";
 import { FileRow } from "./files";
 import { AssociationMessages } from "./messages";
 import { BackLink, NextStep } from "./parts";
@@ -189,6 +191,7 @@ export function AssociationRequestView({
                     {decision.note}
                   </Note>
                 ) : null}
+                {r.scopeAdjustment ? <ScopeAdjustmentNote approved={r.status.key === "APPROVED"} before={r.scopeAdjustment.before} after={r.scopeAdjustment.after} /> : null}
                 {missing.length ? (
                   <div className="mt-4 rounded-lg border-s-4 border-st-bad bg-st-bad-soft px-4 py-3">
                     <p className="flex items-center gap-2 text-sm font-bold text-ink">
@@ -240,25 +243,18 @@ export function AssociationRequestView({
               <dl className="grid grid-cols-1 gap-x-8 gap-y-5 px-6 pb-6 sm:grid-cols-2">
                 <Pair label="المسار المستهدف">{r.track?.name ?? empty}</Pair>
                 <Pair label="نوع الطلب">{requestTypeLabel(r.requestType, r.requestTypeDetail) ?? empty}</Pair>
-                <Pair label="البرنامج">{r.program ? `${toArabicDigits(r.program.number)}. ${r.program.name}` : empty}</Pair>
-                <Pair label={r.initiatives.length > 1 ? "المبادرات" : "المبادرة"}>
-                  {r.initiatives.length
-                    ? r.initiatives.map((i) => (
-                        <span key={i.id} className="block">
-                          {toArabicDigits(i.number)}. {i.name}
-                        </span>
-                      ))
-                    : empty}
+                <Pair label={r.programs.length > 1 ? "البرامج والمبادرات" : "البرنامج والمبادرات"} wide>
+                  {r.programs.length ? <ProgramList programs={r.programs} /> : empty}
                 </Pair>
                 <Pair label="وصف المشروع" wide>
                   {r.description ? <span className="whitespace-pre-line">{r.description}</span> : empty}
                 </Pair>
                 <Pair label="الأهداف والمخرجات المتوقعة" wide>
-                  {r.goals ? <span className="whitespace-pre-line">{r.goals}</span> : empty}
+                  <GoalsTable value={r.goals} />
                 </Pair>
                 {r.targetAudience ? <Pair label="الفئة المستهدفة">{r.targetAudience}</Pair> : null}
                 {r.location ? <Pair label="مكان التنفيذ">{r.location}</Pair> : null}
-                <Pair label="الفئات المستهدفة" wide>{r.expectedBeneficiaries ? <span className="whitespace-pre-line">{r.expectedBeneficiaries}</span> : empty}</Pair>
+                <Pair label="الفئات المستهدفة" wide><TargetGroupsTable value={r.expectedBeneficiaries} /></Pair>
                 <Pair label="الميزانية التقديرية">{r.estimatedBudget !== null ? `${formatNumber(r.estimatedBudget)} ر.س` : empty}</Pair>
                 <Pair label="تاريخ البداية">{dateValue(r.startDate)}</Pair>
                 <Pair label="تاريخ النهاية">{dateValue(r.endDate)}</Pair>
@@ -373,5 +369,69 @@ export function AssociationRequestView({
         </div>
       </PageBody>
     </>
+  );
+}
+
+type ScopeSide = { program: { number: number; name: string } | null; programs?: { number: number; name: string }[]; initiatives: { number: number; name: string; program?: number }[] };
+
+function ScopeSideList({ title, side }: { title: string; side: ScopeSide }) {
+  const programs = side.programs ?? (side.program ? [side.program] : []);
+  return (
+    <div className="min-w-0 rounded-md border border-line bg-surface px-4 py-3">
+      <p className="mb-2 text-sm font-bold text-ink-muted">{title}</p>
+      {programs.length ? (
+        <ul className="flex flex-col gap-2">
+          {programs.map((p) => {
+            // Older records keep no programme per initiative; they had one programme only.
+            const own = side.initiatives.filter((i) => (i.program === undefined ? programs.length === 1 : i.program === p.number));
+            return (
+              <li key={p.number}>
+                <p className="font-semibold text-ink">
+                  <span className="t-figure me-1 text-ink-muted">{toArabicDigits(p.number)}.</span>
+                  {p.name}
+                </p>
+                {own.length ? (
+                  <ul className="mt-0.5 flex flex-col gap-0.5 border-s-2 border-line ps-3 text-[0.9375rem] text-ink">
+                    {own.map((i) => (
+                      <li key={i.number}>
+                        <span className="t-figure me-1 text-ink-muted">{toArabicDigits(i.number)}.</span>
+                        {i.name}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="text-sm text-ink-muted">غير مصنّف</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The unit placed the decided request under other programmes or initiatives than the association
+ * chose (owner's review, 2026-11-12): what it chose beside what was decided. Names only; the staff's
+ * reasons stay internal.
+ */
+function ScopeAdjustmentNote({ approved, before, after }: { approved: boolean; before: ScopeSide; after: ScopeSide }) {
+  return (
+    <div className="mt-4 rounded-lg border-s-4 border-st-info bg-st-info-soft px-4 py-3">
+      <p className="flex items-center gap-2 text-sm font-bold text-ink">
+        <RefreshCw aria-hidden="true" strokeWidth={1.75} className="size-4 text-st-info" />
+        {approved ? "اعتُمد طلبكم مع تعديل في البرنامج أو المبادرات" : "عدّلت الوحدة الإشرافية برنامج طلبكم أو مبادراته"}
+      </p>
+      <p className="mt-1 text-base text-ink">
+        {approved
+          ? "رأت الوحدة الإشرافية أن طلبكم يندرج تحت برنامج أو مبادرات غير التي اخترتموها، فاعتمدته على ما يلي:"
+          : "صنّفت الوحدة الإشرافية طلبكم تحت برنامج أو مبادرات غير التي اخترتموها، على ما يلي:"}
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <ScopeSideList title="ما اخترتموه" side={before} />
+        <ScopeSideList title={approved ? "ما اعتُمد" : "بعد التعديل"} side={after} />
+      </div>
+    </div>
   );
 }

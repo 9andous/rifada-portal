@@ -1,5 +1,6 @@
 "use server";
 
+import { toWesternDigits } from "@/lib/validation/admin";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { APIError } from "better-auth/api";
@@ -34,8 +35,8 @@ export async function requestPasswordResetAction(_: FormState, formData: FormDat
     return { message: "تجاوزت عدد المحاولات المسموح بها. انتظر بضع دقائق ثم حاول مرة أخرى." };
   }
 
-  // Association accounts sign in with their email (D-149); others with their username.
-  const login = parsed.data.username.toLowerCase();
+  // Associations sign in with their licence number (D-154); others with their username; an email still works.
+  const login = toWesternDigits(parsed.data.username).toLowerCase();
   const user = await db.user.findUnique({
     where: login.includes("@") ? { email: login } : { username: login },
     select: { id: true, email: true, isActive: true },

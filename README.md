@@ -28,7 +28,7 @@ Details: [docs/ROADMAP.md](docs/ROADMAP.md) (plan and open items before producti
 [docs/DECISIONS.md](docs/DECISIONS.md) (why things are the way they are),
 [docs/PERMISSIONS.md](docs/PERMISSIONS.md) (who can do what), [docs/DESIGN.md](docs/DESIGN.md)
 (design system), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ONBOARDING.md](docs/ONBOARDING.md),
-[docs/GLOSSARY.md](docs/GLOSSARY.md).
+[docs/GLOSSARY.md](docs/GLOSSARY.md). **Production deployment: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).**
 
 ## Stack
 

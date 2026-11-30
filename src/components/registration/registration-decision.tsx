@@ -8,6 +8,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/field";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { OneTimeSecret } from "@/components/ui/one-time-secret";
+import { welcomeMessage } from "./welcome-message";
 import type { AdminFormState } from "@/server/actions/admin/state";
 
 type Action = (state: AdminFormState, formData: FormData) => Promise<AdminFormState>;
@@ -20,6 +21,7 @@ type Action = (state: AdminFormState, formData: FormData) => Promise<AdminFormSt
 export function RegistrationDecision({
   name,
   email,
+  siteUrl,
   canDecide,
   approve,
   reject,
@@ -27,6 +29,8 @@ export function RegistrationDecision({
 }: {
   name: string;
   email: string | null;
+  /** The platform's public address, used in the sign-in message. */
+  siteUrl: string;
   canDecide: boolean;
   approve: Action;
   reject: Action;
@@ -46,10 +50,17 @@ export function RegistrationDecision({
     };
 
   if (created) {
+    const credentials = created.credentials;
     return (
       <div className="flex flex-col gap-3">
-        {created.credentials ? (
-          <OneTimeSecret title="اعتُمد الطلب وأُنشئ حساب الجمعية" username={created.credentials.username} usernameLabel="البريد الإلكتروني (اسم الدخول)" password={created.credentials.password} />
+        {credentials ? (
+          <OneTimeSecret
+            title="اعتُمد الطلب وأُنشئ حساب الجمعية"
+            username={credentials.username}
+            usernameLabel="رقم الترخيص (اسم الدخول)"
+            password={credentials.password}
+            message={() => welcomeMessage({ associationName: name, ...credentials, origin: siteUrl })}
+          />
         ) : (
           <p className="text-sm text-ink-muted">اعتُمد الطلب وأُنشئ حساب الجمعية باسم المستخدم وكلمة المرور التي اختارها مقدم الطلب.</p>
         )}

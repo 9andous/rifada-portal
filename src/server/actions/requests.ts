@@ -16,7 +16,7 @@ import {
   type EvaluationEditInput,
   type EvaluationInput,
 } from "@/server/services/requests/review";
-import { submitRequest } from "@/server/services/requests/submit";
+import { checkRequestCompleteness, submitRequest } from "@/server/services/requests/submit";
 import { asAdmin as asUser, fromRefusal } from "./admin/guard";
 import { INVALID_MESSAGE } from "./admin/state";
 import type { RequestFormState } from "./requests-state";
@@ -101,6 +101,16 @@ export async function submitRequestAction(id: string, _prev: RequestFormState, f
     refresh();
     if (!r.ok) return { ok: false, message: r.message, missing: r.missing };
     return { ok: true, referenceNo: r.referenceNo, message: "قُدِّم الطلب بنجاح." };
+  });
+}
+
+/** What the completeness check would still refuse in a saved draft, so the form can hold «التالي» on an incomplete step. */
+export async function checkRequestAction(id: string): Promise<RequestFormState> {
+  return asUser<RequestFormState>(async (user) => {
+    if (!ID.test(id)) return { ok: false, message: INVALID_MESSAGE };
+    const missing = await checkRequestCompleteness(user, id);
+    if (!missing) return { ok: false, message: INVALID_MESSAGE };
+    return { ok: true, missing };
   });
 }
 
@@ -200,12 +210,13 @@ export async function editEvaluationAction(requestId: string, input: EvaluationE
   });
 }
 
-/** The programme and initiatives of a request under review (D-116). */
-export async function changeScopeAction(requestId: string, programId: string, initiativeIds: string[], note: string): Promise<RequestFormState> {
+/** The programmes (the main one first) and initiatives of a request under review (D-116, 2026-11-12). */
+export async function changeScopeAction(requestId: string, programIds: string[], initiativeIds: string[], note: string): Promise<RequestFormState> {
   return asUser<RequestFormState>(async (user) => {
     const list = Array.isArray(initiativeIds) ? ids(initiativeIds) : null;
-    if (!ID.test(requestId) || !ID.test(programId) || !list || typeof note !== "string") return { ok: false, message: INVALID_MESSAGE };
-    const r = await changeRequestScope(user, requestId, { programId, initiativeIds: list, note });
+    const programs = Array.isArray(programIds) ? ids(programIds) : null;
+    if (!ID.test(requestId) || !programs?.length || !list || typeof note !== "string") return { ok: false, message: INVALID_MESSAGE };
+    const r = await changeRequestScope(user, requestId, { programIds: programs, initiativeIds: list, note });
     if (!r.ok) return fromRefusal(r);
     refresh();
     return { ok: true };

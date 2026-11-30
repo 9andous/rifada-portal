@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Ban, Inbox } from "lucide-react";
 import { BackLink } from "@/components/association/parts";
-import { FreshOnReturn } from "@/components/association/fresh-on-return";
+import { FreshOnReturn } from "@/components/layout/fresh-on-return";
 import { RequestWizard } from "@/components/association/request-wizard";
 import { PageBody } from "@/components/layout/app-shell";
 import { PageBand } from "@/components/layout/page-band";
@@ -52,7 +52,7 @@ export default async function NewRequestPage() {
             tracks={tracks}
             programs={programs}
             requestTypes={requestTypes}
-            defaults={{ trackId: "", requestTypeId: "", requestTypeDetail: "", programId: "", initiativeIds: [], title: "", description: "", goals: "", expectedBeneficiaries: "", startDate: "", endDate: "", estimatedBudget: "", kpis: "", partners: "" }}
+            defaults={{ trackId: "", requestTypeId: "", requestTypeDetail: "", programIds: [], initiativeIds: [], title: "", description: "", goals: "", expectedBeneficiaries: "", startDate: "", endDate: "", estimatedBudget: "", kpis: "", partners: "" }}
             ownFiles={{
               requestId: "",
               requirementKey: "own",

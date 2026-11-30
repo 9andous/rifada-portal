@@ -11,7 +11,7 @@ import { attachOwnFile, OWN_FILES_MAX } from "@/server/services/requests/attachm
 import { decideRequests } from "@/server/services/requests/decisions";
 import { approveRequests, evaluateRequest } from "@/server/services/requests/review";
 import { getRequestDetail } from "@/server/services/requests/read";
-import { ALREADY_SUBMITTED, submitRequest } from "@/server/services/requests/submit";
+import { ALREADY_SUBMITTED, checkRequestCompleteness, submitRequest } from "@/server/services/requests/submit";
 import { makeUser } from "../support/admin";
 import { db, resetDatabase } from "../support/db";
 import { FIXTURES } from "../support/files";
@@ -200,6 +200,19 @@ describe("completeness check", () => {
     const check = await db.completenessCheck.findFirstOrThrow({ where: { requestId: id } });
     expect(check).toMatchObject({ passed: false, ranBy: "RULES" });
     expect((await db.request.findUniqueOrThrow({ where: { id } })).referenceNo).toBeNull();
+  });
+
+  it("checks a draft step by step without recording anything, for the association's own request only (D-155)", async () => {
+    const id = await newDraft(w);
+    await saveDraft(w.actors.officer, id, validDraft({ title: "", description: "" }));
+    const missing = await checkRequestCompleteness(w.actors.officer, id);
+    expect(missing?.map((m) => m.field)).toEqual(["title", "description"]);
+    expect(await db.completenessCheck.count({ where: { requestId: id } })).toBe(0);
+    expect(await statusKey(id)).toBe("DRAFT");
+    await saveDraft(w.actors.officer, id, validDraft());
+    expect(await checkRequestCompleteness(w.actors.officer, id)).toEqual([]);
+    await expect(checkRequestCompleteness(w.actors.supervisor, id)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await checkRequestCompleteness({ ...w.actors.officer, associationId: "c000000000000000000000000" }, id)).toBeNull();
   });
 
   it("refuses, on saving, a start date in the past and an end date before the start (D-123)", async () => {

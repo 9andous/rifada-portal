@@ -25,6 +25,7 @@ import { EvaluationEditDialog } from "./evaluation-dialog";
 import { EvaluationCard, RequestLog, ScopeCards } from "./review-cards";
 import { ScopeEditor, type ScopeProgram } from "./scope-editor";
 import { StatusTimeline } from "./timeline";
+import { GoalsTable, TargetGroupsTable } from "@/components/requests/structured-lists";
 
 const DAY_UNIT = (n: number) => (n === 1 ? "يوم عمل واحد" : n === 2 ? "يوما عمل" : n >= 3 && n <= 10 ? `${formatNumber(n)} أيام عمل` : `${formatNumber(n)} يوم عمل`);
 
@@ -39,10 +40,10 @@ function slaText(r: RequestDetail, now: Date): string {
   return `متأخر ${DAY_UNIT(Math.max(1, workingDaysBetween(r.slaDueAt, now)))}`;
 }
 
-function Section({ title, aside, children, id, flushBody }: { title: string; aside?: ReactNode; children: ReactNode; id?: string; flushBody?: boolean }) {
+function Section({ title, aside, actions, children, id, flushBody }: { title: string; aside?: ReactNode; actions?: ReactNode; children: ReactNode; id?: string; flushBody?: boolean }) {
   return (
     <Panel id={id} className="scroll-mt-28 lg:scroll-mt-44">
-      <PanelHeader title={title} description={aside} />
+      <PanelHeader title={title} description={aside} actions={actions} />
       <div className={flushBody ? "-mt-5" : "px-6 pb-6"}>{children}</div>
     </Panel>
   );
@@ -67,11 +68,11 @@ function Info({ label, children, wide }: { label: string; children: ReactNode; w
 }
 
 /** One clearly separated box of the project data: a bold heading, then its content. */
-function Block({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+function Block({ label, children, className, table }: { label: string; children: ReactNode; className?: string; table?: boolean }) {
   return (
     <section className={cn("rounded-lg border border-line bg-surface-muted p-5", className)}>
       <h3 className="text-base font-bold leading-tight text-brand-ink">{label}</h3>
-      <div className="mt-2 whitespace-pre-line text-[0.9375rem] leading-[1.9] text-ink">{children}</div>
+      <div className={cn("mt-2 text-[0.9375rem] text-ink", table ? "leading-relaxed" : "whitespace-pre-line leading-[1.9]")}>{children}</div>
     </section>
   );
 }
@@ -171,13 +172,11 @@ export function RequestView({ request: r, listHref, listLabel, uploads, scopePro
             {isStaff ? (
               <ScopeCards
                 track={r.track}
-                requestType={requestTypeLabel(r.requestType, r.requestTypeDetail)}
                 trackPrograms={r.trackPrograms}
-                program={r.program}
-                initiatives={r.initiatives}
+                programs={r.programs}
                 editor={
                   caps.canChangeScope && scopePrograms.length ? (
-                    <ScopeEditor requestId={r.id} programs={scopePrograms} programId={r.program?.id ?? ""} initiativeIds={r.initiatives.map((i) => i.id)} />
+                    <ScopeEditor requestId={r.id} programs={scopePrograms} programIds={r.programs.map((p) => p.id)} initiativeIds={r.initiatives.map((i) => i.id)} />
                   ) : null
                 }
               />
@@ -193,26 +192,30 @@ export function RequestView({ request: r, listHref, listLabel, uploads, scopePro
 
         <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_23rem]">
           <div className="flex min-w-0 flex-col gap-5">
-            <Section title="بيانات المشروع">
+            <Section
+              title="بيانات المشروع"
+              actions={
+                // «نوع الطلب» framed on the section's title line (owner's review, 2026-11-12).
+                <span className="inline-flex max-w-full items-center gap-2 rounded-md border border-primary-soft bg-primary-soft/40 px-3 py-1.5 text-sm">
+                  <span className="font-semibold text-ink-muted">نوع الطلب:</span>
+                  <span className="font-bold text-brand-ink">{requestTypeLabel(r.requestType, r.requestTypeDetail) ?? "لم يُحدَّد"}</span>
+                </span>
+              }
+            >
               {/* One box per item, in reading order (owner's request): who and under which initiative,
                   the project's name and description, who it serves and what it aims at, where and when. */}
               <div className="flex flex-col gap-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {isStaff ? <Block label="الجمعية" className="sm:col-span-2">{r.association.name}</Block> : null}
-                  {isStaff ? null : (
-                    <>
-                      <Block label="المسار المستهدف">{r.track?.name ?? "—"}</Block>
-                      <Block label="نوع الطلب">{requestTypeLabel(r.requestType, r.requestTypeDetail) ?? "—"}</Block>
-                    </>
-                  )}
+                  {isStaff ? null : <Block label="المسار المستهدف" className="sm:col-span-2">{r.track?.name ?? "—"}</Block>}
                 </div>
                 <Block label="اسم البرنامج المقترح">{r.title || <span className="text-ink-subtle">—</span>}</Block>
                 <Block label="وصف المشروع">{r.description || <span className="text-ink-subtle">لم يُكتب وصف بعد.</span>}</Block>
-                <Block label="الأهداف والمخرجات المتوقعة">{r.goals ? <span className="whitespace-pre-line">{r.goals}</span> : <span className="text-ink-subtle">—</span>}</Block>
+                <Block label="الأهداف والمخرجات المتوقعة" table><GoalsTable value={r.goals} /></Block>
+                <Block label="الفئات المستهدفة" table><TargetGroupsTable value={r.expectedBeneficiaries} /></Block>
                 {r.targetAudience ? <Block label="الفئة المستهدفة">{r.targetAudience}</Block> : null}
                 {r.location ? <Block label="مكان التنفيذ">{r.location}</Block> : null}
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Block label="الفئات المستهدفة"><span className="whitespace-pre-line">{r.expectedBeneficiaries || "—"}</span></Block>
                   <Block label="الميزانية التقديرية">{r.estimatedBudget !== null ? `${formatNumber(r.estimatedBudget)} ر.س` : "—"}</Block>
                   <Block label="تاريخ البداية">{dateOnly(r.startDate)}</Block>
                   <Block label="تاريخ النهاية">{dateOnly(r.endDate)}</Block>

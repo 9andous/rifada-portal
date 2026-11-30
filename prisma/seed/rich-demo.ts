@@ -141,7 +141,7 @@ async function saveFile(data: Buffer) {
 
 async function main() {
   if (process.env.NODE_ENV === "production") throw new Error("Refusing to run the demo reset with NODE_ENV=production.");
-  if (process.env.CONFIRM_RICH_DEMO_RESET !== "yes") throw new Error("This deletes every test record, including audit rows. Back up, then set CONFIRM_RICH_DEMO_RESET=yes.");
+  if (process.env.CONFIRM_RICH_DEMO_RESET !== "yes") throw new Error("This deletes every test record (audit rows are kept: append-only). Back up, then set CONFIRM_RICH_DEMO_RESET=yes.");
   const password = process.env.DEV_USERS_PASSWORD;
   if (!password || password.length < 10) throw new Error("Set DEV_USERS_PASSWORD (10+ characters).");
   const passwordHash = await hashPassword(password);
@@ -156,7 +156,6 @@ async function main() {
         notifications: (await tx.notification.deleteMany()).count,
         requests: (await tx.request.deleteMany()).count,
         registrations: (await tx.associationRegistration.deleteMany()).count,
-        auditRows: (await tx.auditLog.deleteMany()).count,
         users: (await tx.user.deleteMany({ where: { id: { not: admin.id } } })).count,
         associations: (await tx.association.deleteMany({ where: { id: { not: foundation.id } } })).count,
         junkRequirements: (await tx.initiativeRequirement.deleteMany({ where: { key: "do_this" } })).count,
@@ -469,7 +468,7 @@ async function main() {
           await tx.request.update({ where: { id: request.id }, data: { submittedAt: originallySent, resubmittedAt: at0 } });
           await log(officer.id, "request.resubmitted", at0);
           await notify(holder, "request.resubmitted", "أُعيد تقديم طلب بعد التعديل", at0);
-          await evaluate(holder, plan.recommendation, plan.recommendation === "approve" ? null : (plan.reason ?? plan.note ?? null), plan.note ?? null, plan.recommendation === "approve" ? [] : ["responsibilities"], after(at0, 24));
+          await evaluate(holder, plan.recommendation, plan.recommendation === "approve" ? null : (plan.reason ?? plan.note ?? null), plan.note ?? null, plan.recommendation === "approve" ? [] : ["impact"], after(at0, 24));
           await decide(plan.decision, plan.reason ?? null, after(at0, 48), plan.recommendation);
           last = after(at0, 48);
         }

@@ -121,7 +121,7 @@ async function ProgramTabs({ user, program, path, searchParams }: { user: Curren
                 sortOrder: String(program.sortOrder),
               }}
             />
-            <aside className="flex flex-col gap-4">
+            <aside className="flex flex-col gap-4 self-start rounded-xl border border-line bg-surface-muted/60 p-5">
               <PanelHeader title="الحالة" flush />
               <StateMark state={program.state} kind="program" />
               {program.sourceNote ? <p className="t-caption whitespace-pre-line">{program.sourceNote}</p> : null}

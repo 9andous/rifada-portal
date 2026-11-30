@@ -37,6 +37,17 @@ const NOTIFY: Record<Decision, { type: NotificationType; title: string }> = {
   reject: { type: "request.rejected", title: "رُفض طلبكم" },
 };
 
+const SCOPE_ADJUSTED_TITLE: Record<Exclude<Decision, "reject">, string> = {
+  approve: "اعتُمد طلبكم مع تعديل في البرنامج أو المبادرات",
+  return: "أُعيد طلبكم للتعديل مع تعديل في البرنامج أو المبادرات",
+};
+
+/** What a scope snapshot covers, by number: the programmes and the initiatives. */
+function scopeKey(snapshot: unknown): [number[], number[]] {
+  const s = (snapshot ?? {}) as { program?: { number: number } | null; programs?: { number: number }[]; initiatives?: { number: number }[] };
+  return [(s.programs ?? (s.program ? [s.program] : [])).map((p) => p.number), (s.initiatives ?? []).map((i) => i.number)];
+}
+
 const MANAGER_DECISION: Record<Decision, string> = { approve: "اعتماد الطلب", return: "إعادته إلى الجمعية للتعديل", reject: "رفض الطلب" };
 
 const AUDIT_ACTION: Record<Decision, string> = { approve: "request.approved", return: "request.returned", reject: "request.rejected" };
@@ -91,6 +102,8 @@ export async function decideRequests(
           associationId: true,
           assignedSupervisorId: true,
           reviewStage: true,
+          submittedAt: true,
+          resubmittedAt: true,
           track: { select: { supervisors: { where: { user: { isActive: true, role: "SUPERVISOR" } }, take: 1, select: { userId: true } } } },
           evaluations: { orderBy: { createdAt: "desc" }, take: 1, select: { recommendation: true } },
         },
@@ -136,10 +149,22 @@ export async function decideRequests(
         },
         tx,
       );
+      // The association is told when the unit placed the request under other programmes or
+      // initiatives during this review (owner's review, 2026-11-12); its page shows what changed.
+      const since = request.resubmittedAt ?? request.submittedAt;
+      const scopeChanges = since
+        ? await tx.requestScopeChange.findMany({ where: { requestId: id, createdAt: { gte: since } }, orderBy: { createdAt: "asc" }, select: { before: true, after: true } })
+        : [];
+      const scopeAdjusted = scopeChanges.length > 0 && JSON.stringify(scopeKey(scopeChanges[0].before)) !== JSON.stringify(scopeKey(scopeChanges.at(-1)!.after));
       await notify(
         tx,
         await associationRecipients(tx, request.associationId),
-        { ...NOTIFY[decision], body: `${request.referenceNo ?? ""} — ${request.title}`, requestId: id },
+        {
+          ...NOTIFY[decision],
+          ...(scopeAdjusted && decision !== "reject" ? { title: SCOPE_ADJUSTED_TITLE[decision] } : {}),
+          body: `${request.referenceNo ?? ""} — ${request.title}${scopeAdjusted && decision !== "reject" ? " — عُدّل البرنامج أو المبادرات؛ اطّلعوا على التفاصيل في صفحة الطلب." : ""}`,
+          requestId: id,
+        },
         actor.id,
       );
       // The supervisor follows what the unit manager decided on a request they reviewed (D-116).

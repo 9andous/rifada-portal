@@ -10,6 +10,9 @@ import { createUserWithPassword } from "../../src/server/auth/users";
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
 
 async function main() {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Development accounts are never created with NODE_ENV=production.");
+  }
   const password = process.env.DEV_USERS_PASSWORD;
   if (!password || password.length < 10) {
     throw new Error("Set DEV_USERS_PASSWORD (10+ characters) in .env to create development accounts.");

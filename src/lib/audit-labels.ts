@@ -39,6 +39,7 @@ const ACTION_LABELS: Record<string, string> = {
   "home_quote.image_changed": "تغيير صورة كلمة في الصفحة الرئيسية",
   "home_quote.image_removed": "إزالة صورة كلمة من الصفحة الرئيسية",
   "registration.invited": "إنشاء رابط تسجيل جمعية",
+  "registration.started": "بدء تسجيل جمعية من الموقع",
   "registration.invite_renewed": "تعديل مدة رابط تسجيل جمعية",
   "registration.invite_cancelled": "إلغاء رابط تسجيل جمعية",
   "registration.submitted": "تقديم طلب تسجيل جمعية",

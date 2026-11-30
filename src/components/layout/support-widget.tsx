@@ -15,9 +15,10 @@ const TOPICS: Topic[] = [
   {
     question: "كيف تنضم جمعيتي إلى المنصة؟",
     answer: [
-      "تُضاف الجمعيات إلى المنصة من قِبل إدارة المنصة في الوحدة الإشرافية، ويُنشأ لكل جمعية حساب واحد لمسؤولها.",
-      "للانضمام، تواصلوا مع الوحدة الإشرافية عبر الموقع الرسمي للرئاسة.",
+      "سجّلوا جمعيتكم من «تسجيل جمعية»: تُدخلون البيانات الأساسية، ثم تستكملون بيانات الجمعية وترفقون الخطاب.",
+      "تراجع الوحدة الإشرافية الطلب، وعند اعتماده يُفعَّل حساب الجمعية وتدخلون برقم الترخيص وكلمة المرور. تابعوا الطلب برقمه ورقم الترخيص.",
     ],
+    action: { label: "تسجيل جمعية", href: "/register" },
   },
   {
     question: "كيف أدخل إلى المنصة؟",
@@ -48,7 +49,7 @@ const TOPICS: Topic[] = [
 ];
 
 // The signed-in screens have their own navigation; the assistant serves the public pages.
-const PUBLIC_PATHS = ["/", "/login", "/forgot-password", "/reset-password"];
+const PUBLIC_PATHS = ["/", "/register", "/login", "/forgot-password", "/reset-password"];
 
 /** Floating help button with a small panel of common questions, at the bottom start corner. */
 export function SupportWidget() {

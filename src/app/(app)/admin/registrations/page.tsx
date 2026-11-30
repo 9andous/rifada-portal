@@ -8,6 +8,7 @@ import { ForbiddenPage } from "@/components/states/forbidden-page";
 import { ListSkeleton } from "@/components/states/list-skeleton";
 import { EmptyState } from "@/components/states/states";
 import { DateDisplay } from "@/components/ui/date-display";
+import { NewBadge } from "@/components/ui/new-badge";
 import { Pagination } from "@/components/ui/pagination";
 import { Panel, PanelHeader, StatusText } from "@/components/ui/surface";
 import { TabNav } from "@/components/ui/tab-nav";
@@ -105,9 +106,12 @@ async function RegistrationsList({ user, counts, searchParams }: { user: Current
               {page.items.map((r) => (
                 <Tr key={r.id} linked>
                   <Td>
-                    <Link href={`/admin/registrations/${r.id}`} className={`font-semibold text-ink hover:text-primary hover:underline ${ROW_LINK}`}>
-                      {r.name}
-                    </Link>
+                    <span className="flex items-center gap-2">
+                      {r.status === "PENDING" && !r.openedAt ? <NewBadge /> : null}
+                      <Link href={`/admin/registrations/${r.id}`} className={`font-semibold text-ink hover:text-primary hover:underline ${ROW_LINK}`}>
+                        {r.name}
+                      </Link>
+                    </span>
                     <span className="t-caption mt-0.5 flex flex-wrap items-center gap-x-2">
                       <bdi dir="ltr" className="font-semibold text-primary">
                         {r.referenceNo}

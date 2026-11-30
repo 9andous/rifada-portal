@@ -19,7 +19,9 @@ privately before any disclosure.
 - The project is in development; production hosting has not been decided. See «Open items before
   production» in [docs/ROADMAP.md](docs/ROADMAP.md), including virus scanning of uploads (not
   performed yet), real email/SMS delivery and the security review that has not yet taken place.
-- The Nafath sign-in is a clearly marked mock and must never be enabled in production.
+- The Nafath sign-in is a clearly marked mock; it is not mounted in production builds.
+- An internal security review took place on 2026-11-29 and its findings were fixed; an independent
+  test is still recommended. Deployment requirements: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## What is never in this repository
 

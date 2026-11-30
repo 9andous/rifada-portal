@@ -6,7 +6,7 @@ import { PageBand } from "@/components/layout/page-band";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
 import { TemplateForm } from "@/components/templates/template-forms";
 import { buttonClasses } from "@/components/ui/button";
-import { Panel } from "@/components/ui/surface";
+import { FormPage } from "@/components/layout/form-page";
 import { acceptAttribute } from "@/lib/uploads";
 import { requireUser } from "@/server/auth/session";
 import { can } from "@/server/authz/permissions";
@@ -36,7 +36,18 @@ export default async function NewTemplatePage() {
         }
       />
       <PageBody>
-        <Panel className="max-w-3xl p-6">
+        <FormPage
+          title="بيانات النموذج"
+          description="الحقول المعلَّمة بـ* مطلوبة."
+          guide={{
+            title: "من الرفع إلى النشر",
+            steps: [
+              { title: "رفع الملف وبياناته", text: "اختر النوع (دليل أو نموذج) والعنوان، وارفع الملف. يُتحقق من نوعه ومحتواه قبل الحفظ." },
+              { title: "الربط بالبرامج", text: "اربطه ببرنامج أو مبادرة أو نوع مرفق إن كان يخصها؛ وإلا يظهر للجميع." },
+              { title: "النشر", text: "يُحفظ غير منشور. انشره من صفحته ليظهر لمسؤولي الجمعيات والمشرفين ومدير الوحدة." },
+            ],
+          }}
+        >
           <TemplateForm
             mode="create"
             action={createTemplateAction}
@@ -46,7 +57,7 @@ export default async function NewTemplatePage() {
             accept={acceptAttribute(groups)}
             maxMb={maxMb}
           />
-        </Panel>
+        </FormPage>
       </PageBody>
     </>
   );

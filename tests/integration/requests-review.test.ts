@@ -9,7 +9,7 @@ import { reassignRequests } from "@/server/services/requests/assignment";
 import { submitRequest } from "@/server/services/requests/submit";
 import { saveDraft } from "@/server/services/requests/drafts";
 import { db, resetDatabase } from "../support/db";
-import { decideThroughManager, evaluationInput, makeRequestWorld, managerSignature, submittedRequest, validDraft, type RequestWorld } from "../support/requests";
+import { attachPlan, decideThroughManager, evaluationInput, makeRequestWorld, managerSignature, newDraft, submittedRequest, validDraft, type RequestWorld } from "../support/requests";
 
 // The two-step review (D-116): the supervisor's signed evaluation, the unit manager's final
 // decision, and programme/initiative changes, all invisible to the association.
@@ -317,7 +317,7 @@ describe("programme and initiative changes", () => {
   it("the supervisor moves the request within their programmes; requirements follow, content stays", async () => {
     const { id } = await submittedRequest(w);
     const before = await db.request.findUniqueOrThrow({ where: { id } });
-    expect(await changeRequestScope(w.actors.supervisor, id, { programId: w.p1.id, initiativeIds: [w.i2.id, w.i1.id], note: "المبادرة الثانية أدق" })).toEqual({ ok: true });
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [w.i2.id, w.i1.id], note: "المبادرة الثانية أدق" })).toEqual({ ok: true });
     const after = await db.request.findUniqueOrThrow({ where: { id }, include: { initiatives: { orderBy: { sortOrder: "asc" } } } });
     expect(after.initiatives.map((l) => l.initiativeId)).toEqual([w.i2.id, w.i1.id]);
     expect(after.initiativeId).toBe(w.i2.id);
@@ -327,22 +327,22 @@ describe("programme and initiative changes", () => {
     expect(change).toMatchObject({ note: "المبادرة الثانية أدق", actorId: w.users.supervisor.id });
     expect(await db.auditLog.count({ where: { action: "request.scope_changed", entityId: id } })).toBe(1);
 
-    expect(await changeRequestScope(w.actors.supervisor, id, { programId: w.p1.id, initiativeIds: [w.i2.id, w.i1.id] })).toMatchObject({ ok: false }); // unchanged
-    expect(await changeRequestScope(w.actors.supervisor, id, { programId: w.p1.id, initiativeIds: [] })).toMatchObject({ ok: false, errors: { initiativeIds: expect.any(String) } });
-    expect(await changeRequestScope(w.actors.supervisor, id, { programId: w.p1.id, initiativeIds: [w.iP2.id] })).toMatchObject({ ok: false });
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [w.i2.id, w.i1.id] })).toMatchObject({ ok: false }); // unchanged
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [] })).toMatchObject({ ok: false, errors: { initiativeIds: expect.any(String) } });
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [w.iP2.id] })).toMatchObject({ ok: false });
     // A programme the assigned supervisor does not cover would take the request out of their scope.
-    expect(await changeRequestScope(w.actors.manager, id, { programId: w.p2.id, initiativeIds: [w.iP2.id] })).toMatchObject({ ok: false, errors: { programId: expect.any(String) } });
+    expect(await changeRequestScope(w.actors.manager, id, { programIds: [w.p2.id], initiativeIds: [w.iP2.id] })).toMatchObject({ ok: false, errors: { programId: expect.any(String) } });
     // Another supervisor of the track may change it, and the assigned one is told (D-144); another track may not.
-    expect(await changeRequestScope(w.actors.supervisorP2, id, { programId: w.p1.id, initiativeIds: [w.i1.id] })).toMatchObject({ ok: false });
-    expect(await changeRequestScope(w.actors.supervisor2, id, { programId: w.p1.id, initiativeIds: [w.i1.id] })).toEqual({ ok: true });
+    expect(await changeRequestScope(w.actors.supervisorP2, id, { programIds: [w.p1.id], initiativeIds: [w.i1.id] })).toMatchObject({ ok: false });
+    expect(await changeRequestScope(w.actors.supervisor2, id, { programIds: [w.p1.id], initiativeIds: [w.i1.id] })).toEqual({ ok: true });
     expect(await db.notification.count({ where: { userId: w.users.supervisor.id, type: "request.scope_changed" } })).toBe(1);
   });
 
   it("the unit manager may change it while it waits for them; the supervisor is told", async () => {
     const { id } = await submittedRequest(w);
     await evaluateRequest(w.actors.supervisor, id, evaluationInput());
-    expect(await changeRequestScope(w.actors.supervisor, id, { programId: w.p1.id, initiativeIds: [w.i2.id] })).toMatchObject({ ok: false });
-    expect(await changeRequestScope(w.actors.manager, id, { programId: w.p1.id, initiativeIds: [w.i2.id] })).toEqual({ ok: true });
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [w.i2.id] })).toMatchObject({ ok: false });
+    expect(await changeRequestScope(w.actors.manager, id, { programIds: [w.p1.id], initiativeIds: [w.i2.id] })).toEqual({ ok: true });
     expect(await db.notification.count({ where: { userId: w.users.supervisor.id, type: "request.scope_changed" } })).toBe(1);
     expect(await stageOf(id)).toBe("MANAGER");
   });
@@ -351,7 +351,7 @@ describe("programme and initiative changes", () => {
 describe("the association sees none of it", () => {
   it("keeps «قيد المراجعة» and no review data until the request comes back", async () => {
     const { id } = await submittedRequest(w);
-    await changeRequestScope(w.actors.supervisor, id, { programId: w.p1.id, initiativeIds: [w.i1.id, w.i2.id] });
+    await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [w.i1.id, w.i2.id] });
     await evaluateRequest(w.actors.supervisor, id, evaluationInput());
     const officerView = await getRequestDetail(w.actors.officer, id);
     expect(officerView?.status.key).toBe("UNDER_REVIEW");
@@ -408,5 +408,70 @@ describe("the supervisor's «new request» banner and «ذات أولوية» ta
     const { id } = await submittedRequest(w);
     const detail = await getRequestDetail(w.actors.manager, id);
     expect(detail?.timeline.map((t) => t.to.key)).toEqual(["SUBMITTED", "UNDER_REVIEW"]);
+  });
+});
+
+describe("several programmes (owner's review, 2026-11-12)", () => {
+  it("the association chooses two programmes of its track, each with its initiatives", async () => {
+    await db.trackProgram.create({ data: { trackId: w.t1.id, programId: w.p2.id } });
+    const id = await newDraft(w);
+    // An initiative outside the chosen programmes is refused; another programme's is accepted once it is chosen.
+    expect(await saveDraft(w.actors.officer, id, validDraft({ programIds: [w.p1.id], initiativeIds: [w.i1.id, w.iP2.id] }))).toMatchObject({ ok: false, errors: { initiativeIds: expect.any(String) } });
+    expect(await saveDraft(w.actors.officer, id, validDraft({ programIds: [w.p1.id, w.p2.id], initiativeIds: [w.i1.id, w.iP2.id] }))).toEqual({ ok: true });
+    await attachPlan(w.actors.officer, id);
+    expect(await submitRequest(w.actors.officer, id)).toMatchObject({ ok: true });
+    const detail = await getRequestDetail(w.actors.supervisor, id);
+    expect(detail?.programs.map((p) => [p.id, p.initiatives.map((i) => i.id)])).toEqual([
+      [w.p1.id, [w.i1.id]],
+      [w.p2.id, [w.iP2.id]],
+    ]);
+    // Filtering by the second programme finds it too.
+    const list = await listRequests(w.actors.manager, parseRequestListParams({ program: w.p2.id }, "scope"), "scope");
+    expect(list.items.map((r) => r.id)).toContain(id);
+  });
+
+  it("a programme outside the track is refused, and so is the main programme without an initiative at submission", async () => {
+    const id = await newDraft(w);
+    expect(await saveDraft(w.actors.officer, id, validDraft({ programIds: [w.p1.id, w.p2.id], initiativeIds: [w.i1.id, w.iP2.id] }))).toMatchObject({ ok: false, errors: { programId: expect.any(String) } });
+    await db.trackProgram.create({ data: { trackId: w.t1.id, programId: w.p2.id } });
+    expect(await saveDraft(w.actors.officer, id, validDraft({ programIds: [w.p1.id, w.p2.id], initiativeIds: [w.iP2.id] }))).toEqual({ ok: true });
+    await attachPlan(w.actors.officer, id);
+    const r = await submitRequest(w.actors.officer, id);
+    expect(r.ok).toBe(false);
+    expect("missing" in r && r.missing?.map((m) => m.field)).toContain("initiativeIds");
+  });
+
+  it("the supervisor may move the request to several programmes; each needs one of its initiatives", async () => {
+    await db.trackProgram.create({ data: { trackId: w.t1.id, programId: w.p2.id } });
+    const { id } = await submittedRequest(w);
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id, w.p2.id], initiativeIds: [w.i1.id] })).toMatchObject({ ok: false, errors: { initiativeIds: expect.any(String) } });
+    expect(await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id, w.p2.id], initiativeIds: [w.i1.id, w.iP2.id] })).toEqual({ ok: true });
+    const change = await db.requestScopeChange.findFirstOrThrow({ where: { requestId: id } });
+    expect((change.after as { programs: unknown[] }).programs).toHaveLength(2);
+  });
+});
+
+describe("the association is told of programme changes at the decision (owner's review, 2026-11-12)", () => {
+  it("an approval after a change says so, and the association's page shows what it chose and what was approved", async () => {
+    const { id } = await submittedRequest(w);
+    await changeRequestScope(w.actors.supervisor, id, { programIds: [w.p1.id], initiativeIds: [w.i2.id], note: "ملاحظة داخلية" });
+    expect((await getRequestDetail(w.actors.officer, id))?.scopeAdjustment).toBeNull(); // not while under review
+    await evaluateRequest(w.actors.supervisor, id, evaluationInput());
+    expect(await approveRequests(w.actors.manager, [id], managerSignature())).toMatchObject({ ok: true });
+    const note = await db.notification.findFirstOrThrow({ where: { userId: w.users.officer.id, requestId: id, type: "request.approved" } });
+    expect(note.title).toMatch(/مع تعديل في البرنامج أو المبادرات/);
+    const officer = await getRequestDetail(w.actors.officer, id);
+    expect(officer?.scopeAdjustment?.before.initiatives.map((i) => i.name)).toEqual([w.i1.name]);
+    expect(officer?.scopeAdjustment?.after.initiatives.map((i) => i.name)).toEqual([w.i2.name]);
+    expect(JSON.stringify(officer)).not.toContain("ملاحظة داخلية");
+  });
+
+  it("an approval without a change keeps the usual wording", async () => {
+    const { id } = await submittedRequest(w);
+    await evaluateRequest(w.actors.supervisor, id, evaluationInput());
+    await approveRequests(w.actors.manager, [id], managerSignature());
+    const note = await db.notification.findFirstOrThrow({ where: { userId: w.users.officer.id, requestId: id, type: "request.approved" } });
+    expect(note.title).toBe("اعتُمد طلبكم");
+    expect((await getRequestDetail(w.actors.officer, id))?.scopeAdjustment).toBeNull();
   });
 });

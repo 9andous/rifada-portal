@@ -34,9 +34,9 @@ describe("registration steps (D-149)", () => {
     expect(errorsOf(2, { serviceSite: "MADINAH", servicePlaces: ["rawdah", "women"] })).toEqual({});
   });
 
-  it("requires the first officer's phone only", () => {
-    expect(errorsOf(3, { officerPhone: "", secondOfficerPhone: "" })).toEqual({ officerPhone: expect.any(String) });
-    expect(errorsOf(3, { officerPhone: "0551234567", secondOfficerPhone: "12" })).toEqual({ secondOfficerPhone: expect.any(String) });
-    expect(errorsOf(3, { officerPhone: "0551234567", secondOfficerPhone: "" })).toEqual({});
+  it("requires the officer's phone and a ten-digit national ID or iqama (D-154)", () => {
+    expect(errorsOf(3, { officerPhone: "", officerNationalId: "" })).toEqual({ officerPhone: expect.any(String), officerNationalId: expect.any(String) });
+    expect(errorsOf(3, { officerPhone: "0551234567", officerNationalId: "3123456789" })).toEqual({ officerNationalId: expect.any(String) });
+    expect(errorsOf(3, { officerPhone: "0551234567", officerNationalId: "١٠٢٣٤٥٦٧٨٩" })).toEqual({});
   });
 });

@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import type { CurrentUser } from "@/server/auth/session";
 import type { Actor } from "@/server/authz/scope";
 import { db, resetDatabase } from "../support/db";
-import { attachPlan, evaluationInput, makeRequestWorld, newDraft, stageFor, submittedRequest, validDraft, type RequestWorld } from "../support/requests";
+import { attachPlan, evaluationInput, makeRequestWorld, newDraft, stageFor, submittedRequest, trackScope, validDraft, type RequestWorld } from "../support/requests";
 
 const session = vi.hoisted(() => ({ current: null as CurrentUser | null }));
 vi.mock("@/server/auth/session", () => ({
@@ -61,7 +61,13 @@ describe("officer actions", () => {
     const created = await a.createDraftAction({}, form({ trackId: w.t1.id, requestTypeId: w.requestTypes[0].id, title: "مشروع" }));
     expect(created.ok).toBe(true);
     const id = created.createdId!;
-    expect(await a.saveDraftAction(id, {}, draftForm())).toMatchObject({ ok: true });
+    // The programme and initiative as the form sends them (D-151, 2026-11-12).
+    const scope = await trackScope(w.t1.id);
+    const withScope = draftForm();
+    withScope.append("scopeSent", "1");
+    withScope.append("programIds", scope.programId);
+    for (const i of scope.initiativeIds) withScope.append("initiativeIds", i);
+    expect(await a.saveDraftAction(id, {}, withScope)).toMatchObject({ ok: true });
     const blocked = await a.submitRequestAction(id, {}, draftForm({ description: "" }));
     expect(blocked.ok).toBe(false);
     expect(blocked.missing?.map((m) => m.field)).toEqual(["description"]);

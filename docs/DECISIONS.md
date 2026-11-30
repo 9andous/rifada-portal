@@ -1616,3 +1616,68 @@ target groups with numbers; «أخرى» (owner's request, 2026-11-06).** Supers
   (`Request.requestTypeDetail`, required at submission, `request_type_detail_missing`); screens show
   «أخرى: …». The migration adds «أخرى» with the flag, last in the list.
 - **Seals.** Version 3 also covers `requestTypeDetail`; versions 1 and 2 are checked against what they covered.
+
+**D-152 Owner's review of 2026-11-12: password rules shown, goals and groups as tables, several programmes,
+programme changes told to the association (2026-11-12).**
+
+- **Password rules.** «تعيين كلمة المرور» and «تغيير كلمة المرور» list the rules under the new password
+  (`PASSWORD_RULES` in `src/lib/validation/auth.ts`, `NewPasswordFields`) and tick each as it is typed, with the
+  confirmation match. The server checks the same rules (`newPasswordSchema`); nothing changed in the policy.
+- **Goals and target groups as tables.** «الأهداف والمخرجات المتوقعة» (goal | measure) and «الفئات المستهدفة»
+  (group | number, with a total) render through `GoalsTable` / `TargetGroupsTable` on the form's summary step,
+  the association's request page, the staff's request page and the print. Storage is unchanged.
+- **Acceptance criteria.** «اكتمال مصفوفة الصلاحيات والمسؤوليات» and «ارتباط البرنامج بأحد الأهداف الاستراتيجية
+  السبعة» are retired; three criteria remain. Older evaluations keep the retired keys in their stored (sealed)
+  criteria; the screens list the current ones only.
+- **Several programmes.** The association ticks one or more programmes of its track and, under each, one or
+  more of its initiatives; the staff's «البرامج والمبادرات» dialog does the same. No schema change: the first
+  programme stays `Request.programId` (the main one, used by the dashboards' per-programme counts) and the
+  others are the programmes of the chosen initiatives, so the sealed initiatives fix them too and the seal
+  version is unchanged. Each programme needs one of its initiatives at submission and in the staff dialog. A
+  programme ticked without any initiative is not kept when the page is reloaded. The list filter by programme
+  matches any of a request's programmes.
+- **Programme changes told to the association.** When the unit changed the programmes or initiatives during the
+  last review, the decision's notification says so («اعتُمد طلبكم مع تعديل في البرنامج أو المبادرات», and the
+  same for a return), and the association's request page shows what it chose beside what was decided, by name
+  only; the staff's reason for the change stays internal. Nothing is shown while the request is under review.
+- **«نوع الطلب» on the staff's request page** is framed on the title line of «بيانات المشروع» instead of the
+  track card.
+
+**D-153 Associations may register themselves again (owner's request, 2026-11-25).** Reopens the public
+«تسجيل جمعية» closed by D-131, on top of the links of D-149. The entries are back on the home page, the header, the
+footer, the sign-in page and the help answer. `/register` opens the same five-step journey; its first step asks for
+the six fields of the super admin's «جمعية جديدة» (same uniqueness checks, a honeypot, five starts per hour per
+client), and «ابدأ التسجيل» opens the association's own link (the address bar moves to `/register/<token>`) (`startSelfRegistration`: `invitedById` null, audit `registration.started` without actor);
+the journey, the letter, «متابعة طلب التسجيل» and the super admin's review and approval are unchanged. Starting again
+with the same licence and email reopens the open link instead of refusing, so closing the page does not hold the
+licence until the link expires. The registration page shows «بواسطة الجمعية من الموقع» for these.
+
+**D-154 Associations sign in with their licence number; one officer, with a national ID (owner's request, 2026-11-25).**
+- **Sign-in.** The account created on approval has the licence number as its username, so the association signs in
+  with «رقم الترخيص» and its password; it never chooses a username. The sign-in and «نسيت كلمة المرور» fields read
+  «رقم الترخيص أو اسم المستخدم» and accept Arabic-Indic digits; an email still works. Better Auth's minimum username
+  length drops to 1, since a licence may be short. A licence already used as someone's username is refused when the
+  registration is created. The email stays required, for contact and password recovery. Accounts approved before
+  keep the username they had.
+- **One officer.** «المسؤول الثاني» is gone from the super admin's «جمعية جديدة», the public first step and the
+  journey; older applications still show theirs. The officer step («مسؤول الجمعية») asks for the officer's national
+  ID or iqama (ten digits starting with 1 or 2, required) and phone, says that the account signs in with the licence
+  number, and the ID is refused if it belongs to an account. The ID is copied to the account on approval, so the unit
+  knows who is behind it. The super admin's registration page shows it.
+
+**D-155 The association's request form checks each step before the next opens (owner's request, 2026-11-25).**
+«التالي», and choosing a later step in the step list, first saves the draft and then runs the submission's own
+completeness check on it (`checkRequestCompleteness`, read-only: no `CompletenessCheck` row, no audit). If anything
+belonging to the steps being left is missing or wrong (required fields, programme and initiatives, goal measures,
+target-group numbers, «أخرى» detail, dates in the past or out of order, required attachments), the move is refused:
+a banner «لا يمكن الانتقال إلى الخطوة التالية قبل إكمال ما يلي:» lists the items, each field shows its message, and
+the cursor goes to the first one. Going back is always allowed. Sending still runs the full check.
+
+**D-156 Registration form and the super admin's list (owner's request, 2026-11-26).**
+On the public registration form «التالي» and «إرسال طلب التسجيل» stay disabled until the step's required fields
+are filled (the last step also needs the uploaded letter and the ticked pledge); the server still checks every step.
+The page after sending says the request was sent, shows the request as sent, and asks the association to copy the
+request number to look it up later with its licence number. In «طلبات تسجيل الجمعيات», «قيد المراجعة» now lists the
+newest application first (it was oldest first), and an application shows the red «جديد» (D-132) until a reviewer
+opens it (`AssociationRegistration.openedAt`, shared by all reviewers, not per user like `RequestSeen`: only the
+super admin reviews registrations).

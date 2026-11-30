@@ -97,8 +97,10 @@ export const auth = betterAuth({
     },
   },
   plugins: [
-    username({ minUsernameLength: 3, maxUsernameLength: 40, displayUsername: false }),
-    nafathMock(),
+    // Association accounts sign in with their licence number, which may be one or two digits (D-154).
+    username({ minUsernameLength: 1, maxUsernameLength: 40, displayUsername: false }),
+    // MOCK sign-in by national ID alone: never mounted in production builds (SECURITY.md), the hidden button is not enough.
+    ...(process.env.NODE_ENV === "production" ? [] : [nafathMock()]),
     // Must stay last so server actions can set auth cookies.
     nextCookies(),
   ],

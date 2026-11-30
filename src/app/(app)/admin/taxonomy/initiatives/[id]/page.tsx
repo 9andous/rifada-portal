@@ -121,7 +121,7 @@ async function InitiativeTabs({
                 sourceNote: initiative.sourceNote ?? "",
               }}
             />
-            <aside className="flex flex-col gap-4">
+            <aside className="flex flex-col gap-4 self-start rounded-xl border border-line bg-surface-muted/60 p-5">
               <PanelHeader title="الحالة" flush />
               <StateMark state={initiative.state} kind="initiative" />
               <StateActions

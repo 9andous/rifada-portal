@@ -2,6 +2,7 @@ import "server-only";
 import { headers } from "next/headers";
 import type { Prisma } from "@/generated/prisma/client";
 import { db } from "@/server/db";
+import { clientIp } from "@/server/http/client-ip";
 
 export type AuditEntry = {
   actorId: string | null;
@@ -17,8 +18,9 @@ type AuditClient = Pick<typeof db, "auditLog"> | Prisma.TransactionClient;
 async function requestMeta(): Promise<{ ip: string | null; userAgent: string | null }> {
   try {
     const h = await headers();
-    const forwarded = h.get("x-forwarded-for")?.split(",")[0]?.trim();
-    return { ip: forwarded || h.get("x-real-ip"), userAgent: h.get("user-agent") };
+    // Same trusted-end rule as the rate limiter, so a client-forged X-Forwarded-For prefix is not recorded.
+    const ip = clientIp(h);
+    return { ip: ip === "local" ? null : ip, userAgent: h.get("user-agent") };
   } catch {
     // Outside a request (seed scripts, background jobs).
     return { ip: null, userAgent: null };

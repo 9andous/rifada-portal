@@ -21,11 +21,14 @@ import {
   createInvitation,
   getInvitation,
   lookupRegistration,
+  markRegistrationOpened,
   rejectRegistration,
   renewInvitation,
+  startSelfRegistration,
   submitCompletion,
   type RegistrationLookup,
 } from "@/server/services/registrations";
+import type { InviteData } from "@/components/registration/registration-journey";
 import { asAdmin, fromRefusal } from "./admin/guard";
 import type { AdminFormState } from "./admin/state";
 
@@ -34,6 +37,7 @@ export type StepCheck = { ok: boolean; errors?: FieldErrors };
 export type LookupState = { ok?: boolean; message?: string; errors?: FieldErrors; result?: RegistrationLookup };
 /** The created link's token and expiry, for the confirmation panel. */
 export type InviteFormState = AdminFormState & { invite?: { token: string; expiresAt: string } };
+export type StartResult = { ok: boolean; message?: string; errors?: FieldErrors; token?: string; invite?: InviteData };
 
 const TOO_MANY = "تجاوزتم عدد المحاولات المسموح بها. حاولوا بعد قليل.";
 const LINK_UNUSABLE = "رابط التسجيل غير صالح أو انتهت صلاحيته. تواصلوا مع الوحدة الإشرافية لإصدار رابط جديد.";
@@ -46,6 +50,25 @@ async function clientKey(): Promise<string> {
 // ---------------------------------------------------------------------------
 // The association, through its link (public)
 // ---------------------------------------------------------------------------
+
+/**
+ * Public «تسجيل جمعية»: the association enters its six base fields and gets its own registration link
+ * (the journey then continues as for an invited one). Limited to five starts per hour per client.
+ */
+export async function startRegistrationAction(formData: FormData): Promise<StartResult> {
+  const raw = formObject(formData);
+  // Honeypot: the field is hidden from people; a filled value means an automated submission.
+  if (typeof raw.website_confirm === "string" && raw.website_confirm !== "") return { ok: false, message: "تعذّر بدء التسجيل." };
+  if (!rateLimit(`registration-start:${await clientKey()}`, 5, 60 * 60 * 1000)) return { ok: false, message: TOO_MANY };
+  const parsed = inviteSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, message: "راجعوا الحقول المشار إليها.", errors: fieldErrors(parsed.error) };
+  const result = await startSelfRegistration(parsed.data);
+  if (!result.ok) return { ok: false, message: result.message ?? "راجعوا الحقول المشار إليها.", errors: result.errors };
+  revalidatePath("/admin/registrations");
+  const v = await getInvitation(result.token);
+  if (v.state !== "open") return { ok: false, message: LINK_UNUSABLE };
+  return { ok: true, token: result.token, invite: { ...v, createdAt: v.createdAt.toISOString(), expiresAt: v.expiresAt.toISOString() } };
+}
 
 /** Checks one step of the association's form before the next opens. The link must still be open. */
 export async function checkRegistrationStepAction(token: string, step: number, formData: FormData): Promise<StepCheck> {
@@ -150,6 +173,14 @@ export async function rejectRegistrationAction(id: string, _: AdminFormState, fo
     if (!result.ok) return fromRefusal(result);
     revalidatePath("/admin/registrations");
     revalidatePath(`/admin/registrations/${id}`);
+    return { ok: true };
+  });
+}
+
+/** The registration page calls this once on load, so the list stops showing «جديد» for it. */
+export async function markRegistrationOpenedAction(id: string): Promise<void> {
+  await asAdmin(async (user) => {
+    await markRegistrationOpened(user, id);
     return { ok: true };
   });
 }

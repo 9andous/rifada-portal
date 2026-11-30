@@ -85,21 +85,16 @@ export function InviteForm({ action, hours, today }: Props) {
                 placeholder="مثال: جمعية هدية الحاج والمعتمر الخيرية"
                 error={e.name}
               />
-              <TextField name="licenseNumber" label="رقم الترخيص" icon={Hash} required ltr inputMode="numeric" placeholder="مثال: 1234" hint="من شهادة تسجيل المركز الوطني لتنمية القطاع غير الربحي؛ لا يتكرر." error={e.licenseNumber} />
-              <TextField name="contactEmail" label="البريد الإلكتروني" icon={Mail} required ltr type="email" inputMode="email" placeholder="info@example.org" hint="اسم الدخول إلى حساب الجمعية بعد اعتمادها؛ لا يتكرر في المنصة." error={e.contactEmail} />
+              <TextField name="licenseNumber" label="رقم الترخيص" icon={Hash} required ltr inputMode="numeric" placeholder="مثال: 1234" hint="من شهادة المركز الوطني لتنمية القطاع غير الربحي؛ لا يتكرر، وهو اسم دخول الجمعية." error={e.licenseNumber} />
+              <TextField name="contactEmail" label="البريد الإلكتروني" icon={Mail} required ltr type="email" inputMode="email" placeholder="info@example.org" hint="للتواصل مع الجمعية واستعادة كلمة المرور؛ لا يتكرر في المنصة." error={e.contactEmail} />
               <TextField className="lg:col-span-2" name="website" label="موقع الويب" icon={Globe} ltr type="url" inputMode="url" placeholder="https://" hint="إن تُرك فارغًا تستطيع الجمعية إضافته." error={e.website} />
             </div>
           </Section>
 
-          <Section number={2} icon={UsersRound} title="مسؤولا الجمعية" description="الاسم الكامل لكل منهما. تضيف الجمعية رقم الجوال لكل مسؤول.">
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              <OfficerCard order="الأول" caption="يدخل بحساب الجمعية بعد اعتمادها." accent>
-                <TextField name="officerName" label="الاسم الكامل" icon={UserRound} required error={e.officerName} />
-              </OfficerCard>
-              <OfficerCard order="الثاني" caption="للتواصل والتنظيم في شؤون الجمعية.">
-                <TextField name="secondOfficerName" label="الاسم الكامل" icon={UserRound} required error={e.secondOfficerName} />
-              </OfficerCard>
-            </div>
+          <Section number={2} icon={UsersRound} title="مسؤول الجمعية" description="صاحب حساب الجمعية. تضيف الجمعية رقم هويته وجواله.">
+            <OfficerCard caption="تدخل الجمعية برقم الترخيص؛ ويُعرف بالمسؤول من يقف خلف الحساب." accent>
+              <TextField name="officerName" label="الاسم الكامل" icon={UserRound} required error={e.officerName} />
+            </OfficerCard>
           </Section>
 
           <div className="flex flex-col gap-4 rounded-xl border border-line bg-surface p-5 shadow-1 sm:flex-row sm:items-center sm:justify-between sm:px-6">
@@ -166,7 +161,7 @@ function Section({ number, icon: Icon, title, description, children }: { number:
   );
 }
 
-function OfficerCard({ order, caption, accent, children }: { order: string; caption: string; accent?: boolean; children: ReactNode }) {
+function OfficerCard({ caption, accent, children }: { caption: string; accent?: boolean; children: ReactNode }) {
   return (
     <div className={cn("flex flex-col gap-4 rounded-xl border p-5", accent ? "border-primary/30 bg-primary-soft/30" : "border-line bg-surface-muted/60")}>
       <div className="flex items-center gap-3">
@@ -174,7 +169,7 @@ function OfficerCard({ order, caption, accent, children }: { order: string; capt
           {accent ? <KeyRound className="size-4" strokeWidth={1.75} /> : <UserRound className="size-4" strokeWidth={1.75} />}
         </span>
         <span>
-          <span className="block font-bold text-ink">المسؤول {order}</span>
+          <span className="block font-bold text-ink">مسؤول الجمعية</span>
           <span className="t-caption block">{caption}</span>
         </span>
       </div>
@@ -254,12 +249,12 @@ function TextField({
 const STEPS: { icon: LucideIcon; title: string; text: string }[] = [
   { icon: Link2, title: "إنشاء الرابط", text: "تحفظ البيانات الأساسية فيُنشأ رابط تسجيل خاص بالجمعية." },
   { icon: Send, title: "الجمعية تستكمل", text: "ترسل الرابط إلى الجمعية فتستكمل بياناتها وترفق الخطاب." },
-  { icon: ClipboardCheck, title: "المراجعة والاعتماد", text: "تراجع الطلب في «طلبات التسجيل»، واعتماده ينشئ حساب الجمعية بكلمة مرور مؤقتة." },
+  { icon: ClipboardCheck, title: "المراجعة والاعتماد", text: "تراجع الطلب في «طلبات التسجيل»، واعتماده ينشئ حساب الجمعية: الدخول برقم الترخيص وكلمة مرور مؤقتة." },
 ];
 
 const COMPLETES: { icon: LucideIcon; text: string }[] = [
   { icon: MapPin, text: "مكان تقديم الخدمة: المسجد الحرام أو المسجد النبوي وأماكنه" },
-  { icon: Phone, text: "هاتف الجمعية وجوال المسؤولَين" },
+  { icon: Phone, text: "هاتف الجمعية، وهوية المسؤول وجواله" },
   { icon: FileText, text: `الخطاب بصيغة ${ltr("PDF")}` },
   { icon: Building2, text: "التصنيف وسنة التأسيس والشعار" },
 ];

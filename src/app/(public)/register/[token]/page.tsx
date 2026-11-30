@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { Clock, LinkIcon, SearchCheck } from "lucide-react";
 import { RegistrationJourney } from "@/components/registration/registration-journey";
+import { RegistrationSuccess } from "@/components/registration/registration-success";
 import { buttonClasses } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/surface";
 import { getPublicHome } from "@/server/services/public-site";
@@ -36,6 +37,16 @@ async function Journey({ params }: { params: Promise<{ token: string }> }) {
   // The link's validity depends on the time of the request.
   await connection();
   const [invitation, home] = await Promise.all([getInvitation(token), getPublicHome()]);
+  if (invitation.state === "used")
+    return (
+      <RegistrationSuccess
+        referenceNo={invitation.referenceNo}
+        licenseNumber={invitation.licenseNumber}
+        vision={home.vision}
+        title="أُرسل طلب تسجيل جمعيتكم من هذا الرابط"
+        lead="يُستعمل رابط التسجيل مرة واحدة، وقد أُرسلت بيانات جمعيتكم منه. هذا رقم طلبكم:"
+      />
+    );
   if (invitation.state !== "open") return <LinkUnusable state={invitation.state} />;
   return (
     <RegistrationJourney
@@ -46,9 +57,9 @@ async function Journey({ params }: { params: Promise<{ token: string }> }) {
         contactEmail: invitation.contactEmail,
         website: invitation.website,
         officerName: invitation.officerName,
-        secondOfficerName: invitation.secondOfficerName,
         createdAt: invitation.createdAt.toISOString(),
         expiresAt: invitation.expiresAt.toISOString(),
+        selfStarted: invitation.selfStarted,
       }}
       vision={home.vision}
       values={home.values}
@@ -59,7 +70,6 @@ async function Journey({ params }: { params: Promise<{ token: string }> }) {
 
 const UNUSABLE = {
   expired: { icon: Clock, title: "انتهت صلاحية رابط التسجيل", text: "مضت مدة صلاحية هذا الرابط. تواصلوا مع الوحدة الإشرافية لتمديده أو إصدار رابط جديد." },
-  used: { icon: SearchCheck, title: "أُرسلت بيانات الجمعية من هذا الرابط", text: "يُستعمل الرابط مرة واحدة. تابعوا حالة طلبكم برقم الطلب ورقم الترخيص." },
   invalid: { icon: LinkIcon, title: "رابط التسجيل غير صالح", text: "تأكدوا من نسخ الرابط كاملًا كما وصلكم، أو تواصلوا مع الوحدة الإشرافية." },
 } as const;
 

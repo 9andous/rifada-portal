@@ -972,6 +972,8 @@ model AssociationRegistration {
   invitedById        String?
   submittedAt        DateTime?
   pledgeAcceptedAt   DateTime?
+  /// When a reviewer first opened the submitted application; until then its row shows «جديد».
+  openedAt           DateTime?
   decisionNote       String?
   reviewedById       String?
   reviewedAt         DateTime?

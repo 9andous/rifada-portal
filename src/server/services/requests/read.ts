@@ -11,6 +11,7 @@ import {
   type RequirementSpec,
   recommendationDecision,
   type Decision,
+  groupByProgram,
 } from "@/lib/requests";
 import { statusTone, SYSTEM_STATUS_KEYS, type SystemStatusKey } from "@/lib/workflow";
 import type { StatusTone } from "@/components/ui/surface";
@@ -148,7 +149,7 @@ export async function listRequests(actor: Actor, params: RequestListParams, view
   else if (params.status === "UNDER_REVIEW" && staff) and.push({ status: { key: "UNDER_REVIEW" }, resubmittedAt: null });
   else if (params.status) and.push({ status: { key: params.status } });
   if (params.track) and.push({ trackId: params.track });
-  if (params.program) and.push({ programId: params.program });
+  if (params.program) and.push({ OR: [{ programId: params.program }, { initiatives: { some: { initiative: { programId: params.program } } } }] });
   if (params.association) and.push({ associationId: params.association });
   // «غير مسند» counts open requests only, as the dashboards do (D-128).
   if (params.supervisor === "none") and.push({ assignedSupervisorId: null, status: { key: { in: [...OPEN_STATUS_KEYS] } } });
@@ -252,7 +253,9 @@ export type VersionView = { id: string; versionNo: number; fileName: string; siz
 export type FileView = { attachmentId: string; title: string; current: VersionView | null; versions: VersionView[] };
 export type RequirementRowView = RequirementSpec & { value: string | null; files: FileView[] };
 
-export type ScopeSnapshotView = { program: { number: number; name: string } | null; initiatives: { number: number; name: string }[] };
+// `programs`: every chosen programme, recorded since a request may cover several (2026-11-12); older
+// snapshots have the main programme only.
+export type ScopeSnapshotView = { program: { number: number; name: string } | null; programs?: { number: number; name: string }[]; initiatives: { number: number; name: string }[] };
 
 /** Staff only (D-116): who acts next, the supervisor's signed evaluations and scope changes. */
 export type ReviewView = {
@@ -388,7 +391,7 @@ export async function getRequestDetail(actor: Actor, id: string) {
       requestType: { select: { id: true, name: true, requiresDetail: true } },
       program: { select: { id: true, number: true, name: true, isActive: true, archivedAt: true } },
       initiative: { select: { id: true, number: true, name: true, isActive: true, archivedAt: true } },
-      initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { id: true, number: true, name: true } } } },
+      initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { id: true, number: true, name: true, program: { select: { id: true, number: true, name: true } } } } } },
       association: { select: { id: true, name: true, isActive: true } },
       createdBy: { select: { name: true } },
       assignedSupervisor: { select: { id: true, name: true, username: true, isActive: true } },
@@ -545,6 +548,23 @@ export async function getRequestDetail(actor: Actor, id: string) {
     };
   }
 
+  // The association is told when the unit placed its decided request under other programmes or
+  // initiatives than it chose (owner's review, 2026-11-12): what it chose and what was decided, by
+  // name only (the staff's reasons stay internal). Changes made during the last review only.
+  let scopeAdjustment: { before: ScopeSnapshotView; after: ScopeSnapshotView } | null = null;
+  if (isOfficer && (statusKey === "APPROVED" || statusKey === "REJECTED" || statusKey === "RETURNED")) {
+    const since = request.resubmittedAt ?? request.submittedAt;
+    const changes = since
+      ? await db.requestScopeChange.findMany({ where: { requestId: id, createdAt: { gte: since } }, orderBy: { createdAt: "asc" }, select: { before: true, after: true } })
+      : [];
+    if (changes.length) {
+      const before = changes[0].before as ScopeSnapshotView;
+      const after = changes.at(-1)!.after as ScopeSnapshotView;
+      const key = (v: ScopeSnapshotView) => JSON.stringify([(v.programs ?? (v.program ? [v.program] : [])).map((p) => p.number), v.initiatives.map((i) => i.number)]);
+      if (key(before) !== key(after)) scopeAdjustment = { before, after };
+    }
+  }
+
   // Staff see who holds the request; requests are not reassigned by hand (D-130).
   const assignment = isOfficer
     ? null
@@ -584,7 +604,12 @@ export async function getRequestDetail(actor: Actor, id: string) {
     program: request.program ? { id: request.program.id, number: request.program.number, name: request.program.name } : null,
     initiative: request.initiative ? { id: request.initiative.id, number: request.initiative.number, name: request.initiative.name } : null,
     /** Every chosen initiative, the main one first (D-115). */
-    initiatives: request.initiatives.map((l) => l.initiative),
+    initiatives: request.initiatives.map(({ initiative: { program: p, ...i } }) => ({ ...i, programId: p.id })),
+    /** Every chosen programme with its chosen initiatives, the main one first (owner's review, 2026-11-12). */
+    programs: groupByProgram(
+      request.program,
+      request.initiatives.map((l) => l.initiative),
+    ),
     association: { name: request.association.name },
     createdBy: request.createdBy.name,
     createdAt: request.createdAt,
@@ -600,6 +625,7 @@ export async function getRequestDetail(actor: Actor, id: string) {
     comments: commentViews,
     assignment,
     review,
+    scopeAdjustment,
     certificate,
     capabilities,
   };

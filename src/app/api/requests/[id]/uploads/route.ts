@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { userFromRequest } from "@/server/auth/session";
 import { jsonResponse as json, sameOrigin, uploadContentLength, uploadFileName } from "@/server/http/upload-route";
+import { rateLimit } from "@/server/services/rate-limit";
 import { canUploadTo, uploadContext, type UploadPurpose } from "@/server/services/requests/attachments";
 import { stageUpload } from "@/server/uploads/stage";
 
@@ -20,6 +21,9 @@ export async function POST(request: NextRequest, ctx: RouteContext<"/api/request
   const purpose = request.nextUrl.searchParams.get("purpose") as UploadPurpose | null;
   if (!purpose || !PURPOSES.includes(purpose)) return json(400, { message: "طلب غير صالح." });
   if (user.mustChangePassword || !(await canUploadTo(user, id, purpose))) return json(403, { message: "لا يمكن رفع ملفات إلى هذا الطلب." });
+
+  // shortcut: in-memory per-instance limit (single instance today); move to a shared store if scaled out.
+  if (!rateLimit(`upload:${user.id}`, 30, 10 * 60_000)) return json(429, { message: "تجاوزتم عدد الملفات المسموح برفعها مؤقتًا. حاولوا بعد قليل." });
 
   const fileName = uploadFileName(request);
   if (fileName === null) return json(400, { message: "اسم الملف غير صالح." });

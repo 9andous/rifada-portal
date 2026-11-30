@@ -72,17 +72,17 @@ export default async function EditRequestPage({ params, searchParams }: PageProp
   const tracks = request.track && !choices.tracks.some((t) => t.id === request.track!.id) ? [...choices.tracks, { ...request.track, description: null, programIds: [] }] : choices.tracks;
   const requestTypes =
     request.requestType && !choices.requestTypes.some((t) => t.id === request.requestType!.id) ? [...choices.requestTypes, { ...request.requestType, description: null }] : choices.requestTypes;
-  // The same for the programme and initiatives chosen (D-151): they stay offered under the request's track.
-  const own = request.program;
-  const ownInitiatives = request.initiatives;
+  // The same for the programmes and initiatives chosen (D-151, 2026-11-12): they stay offered under the request's track.
   let programs = choices.programs;
-  if (own) {
+  for (const own of request.programs) {
+    const ownInitiatives = own.initiatives.map(({ id, number, name }) => ({ id, number, name }));
     const listed = programs.find((p) => p.id === own.id);
     const extra = ownInitiatives.filter((i) => !listed?.initiatives.some((x) => x.id === i.id));
-    if (!listed) programs = [...programs, { ...own, description: null, goals: [], initiatives: ownInitiatives }];
+    if (!listed) programs = [...programs, { id: own.id, number: own.number, name: own.name, description: null, goals: [], initiatives: ownInitiatives }];
     else if (extra.length) programs = programs.map((p) => (p.id === own.id ? { ...p, initiatives: [...p.initiatives, ...extra].sort((x, y) => x.number - y.number) } : p));
   }
-  const tracksWithOwn = own ? tracks.map((t) => (t.id === request.track?.id && !t.programIds.includes(own.id) ? { ...t, programIds: [...t.programIds, own.id] } : t)) : tracks;
+  const ownIds = request.programs.map((p) => p.id);
+  const tracksWithOwn = tracks.map((t) => (t.id === request.track?.id ? { ...t, programIds: [...t.programIds, ...ownIds.filter((pid) => !t.programIds.includes(pid))] } : t));
   const count = (n: number | null) => (n === null ? "" : String(n));
 
   return (
@@ -111,7 +111,7 @@ export default async function EditRequestPage({ params, searchParams }: PageProp
             trackId: request.track?.id ?? "",
             requestTypeId: request.requestType?.id ?? "",
             requestTypeDetail: request.requestTypeDetail ?? "",
-            programId: request.program?.id ?? "",
+            programIds: ownIds,
             initiativeIds: request.initiatives.map((i) => i.id),
             title: request.title,
             description: request.description ?? "",

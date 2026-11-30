@@ -1,7 +1,7 @@
 "use client";
 
 import { CircleCheck, Upload } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 import { formatFileSize, formatNumber } from "@/lib/format";
 import { ALLOWED_FILE_TYPES_TEXT } from "@/lib/validation/settings";
@@ -22,6 +22,7 @@ export function FileUploader({
   endpoint = "/api/admin/template-uploads",
   inputName = "uploadId",
   types = ALLOWED_FILE_TYPES_TEXT,
+  onUploadChange,
 }: {
   accept: string;
   maxMb: number;
@@ -32,6 +33,8 @@ export function FileUploader({
   inputName?: string;
   /** The allowed types, for the help line. */
   types?: string;
+  /** Told the upload id once a file is uploaded, and "" when there is none. */
+  onUploadChange?: (uploadId: string) => void;
 }) {
   const id = useId();
   const [state, setState] = useState<{ phase: "idle" | "uploading" | "done" | "failed"; progress: number; message?: string; file?: Uploaded }>({
@@ -40,6 +43,8 @@ export function FileUploader({
   });
   const [chosen, setChosen] = useState("");
   const xhr = useRef<XMLHttpRequest | null>(null);
+  const uploadId = state.file?.uploadId ?? "";
+  useEffect(() => onUploadChange?.(uploadId), [uploadId, onUploadChange]);
 
   function upload(file: File) {
     xhr.current?.abort();

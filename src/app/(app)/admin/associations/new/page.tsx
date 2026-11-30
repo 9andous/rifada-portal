@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { PageBody } from "@/components/layout/app-shell";
+import { FreshOnReturn } from "@/components/layout/fresh-on-return";
 import { PageBand } from "@/components/layout/page-band";
 import { InviteForm } from "@/components/registration/invite-form";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
@@ -36,7 +37,9 @@ export default async function NewAssociationPage() {
         }
       />
       <PageBody>
-        <InviteForm action={createInvitationAction} hours={hours} today={today} />
+        <FreshOnReturn>
+          <InviteForm action={createInvitationAction} hours={hours} today={today} />
+        </FreshOnReturn>
       </PageBody>
     </>
   );

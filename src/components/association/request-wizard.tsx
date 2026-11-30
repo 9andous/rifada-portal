@@ -19,16 +19,19 @@ import { Alert } from "@/components/ui/surface";
 import { MAX_SPAN_DAYS, type MissingItem } from "@/lib/completeness";
 import { cn } from "@/lib/cn";
 import { toast } from "@/components/ui/toaster";
-import { formatHijri, formatHijriDateTime, formatNumber, formatTime, isoPlusDays, toArabicDigits } from "@/lib/format";
+import { formatHijri, formatHijriDateTime, formatNumber, formatTime, isoPlusDays } from "@/lib/format";
 import { formatGoals, formatTargetGroups, GENERAL_FIELD_LABELS, parseGoals, parseTargetGroups, REQUIRED_GENERAL_FIELDS, type RequestGoal, type TargetGroup } from "@/lib/requests";
 import { REQUEST_LIMITS } from "@/lib/validation/requests";
 import { riyadhDateString } from "@/lib/working-days";
 import {
   createDraftFromFormAction,
+  checkRequestAction,
   saveDraftAction,
   submitRequestAction,
 } from "@/server/actions/requests";
 import { AttachmentCard, type AttachmentCardProps } from "./attachment-card";
+import { GoalsTable, TargetGroupsTable } from "@/components/requests/structured-lists";
+import { ProgramList } from "@/components/requests/program-list";
 import { FIELD_INPUT, FormField, StepCard, StepsAside } from "./fields";
 import {
   CheckList,
@@ -48,8 +51,8 @@ export type WizardDefaults = {
   requestTypeId: string;
   /** What the association wrote for a type that asks for it, such as «أخرى» (D-151). */
   requestTypeDetail: string;
-  /** The programme of the track and its chosen initiatives (D-151). */
-  programId: string;
+  /** The programmes of the track, the main one first, and the chosen initiatives (D-151, 2026-11-12). */
+  programIds: string[];
   initiativeIds: string[];
   title: string;
   description: string;
@@ -94,7 +97,7 @@ const STEPS: Step[] = [
 
 const FIELD_STEP: Record<string, StepKey> = {
   trackId: "about",
-    programId: "about",
+  programId: "about",
   initiativeIds: "about",
   title: "about",
   description: "details",
@@ -108,6 +111,9 @@ const FIELD_STEP: Record<string, StepKey> = {
   requestTypeId: "details",
   requestTypeDetail: "details",
 };
+
+const SEND_BLOCKED = "لم يُرسل الطلب بعد. أكملوا ما يلي ثم أعيدوا الإرسال:";
+const STEP_BLOCKED = "لا يمكن الانتقال إلى الخطوة التالية قبل إكمال ما يلي:";
 
 /** The step that holds a field of the save or the completeness check. */
 function stepOf(field: string): StepKey {
@@ -225,14 +231,17 @@ export function RequestWizard({
   // What the association picks (D-151): the track, then a programme it covers and one or more of the
   // programme's initiatives. The goals it writes itself, each with its measure.
   const [trackId, setTrackId] = useState(defaults.trackId);
-  const [programId, setProgramId] = useState(defaults.programId);
+  const [programIds, setProgramIds] = useState(defaults.programIds);
   const [initiativeIds, setInitiativeIds] = useState(defaults.initiativeIds);
   const [requestTypeId, setRequestTypeId] = useState(defaults.requestTypeId);
   const [goals, setGoals] = useState<RequestGoal[]>(() => parseGoals(defaults.goals));
   const [groups, setGroups] = useState<TargetGroup[]>(() => parseTargetGroups(defaults.expectedBeneficiaries));
   const track = tracks.find((t) => t.id === trackId);
   const trackPrograms = track ? programs.filter((p) => track.programIds.includes(p.id)) : [];
-  const program = trackPrograms.find((p) => p.id === programId);
+  // Several programmes may be chosen (owner's review, 2026-11-12), each bringing its own initiatives.
+  const chosenPrograms = programIds.map((pid) => trackPrograms.find((p) => p.id === pid)).filter((p): p is WizardProgram => Boolean(p));
+  const programOf = (iid: string) => chosenPrograms.find((p) => p.initiatives.some((i) => i.id === iid));
+  const chosenInitiatives = initiativeIds.filter((iid) => programOf(iid));
   const requestType = requestTypes.find((t) => t.id === requestTypeId);
   const goalsText = formatGoals(goals);
   const groupsText = formatTargetGroups(groups);
@@ -246,13 +255,23 @@ export function RequestWizard({
     touch("trackId", "programId", "initiativeIds");
     setTrackId(next);
     const covered = tracks.find((t) => t.id === next)?.programIds ?? [];
-    if (programId && !covered.includes(programId)) changeProgram("");
+    if (programIds.some((pid) => !covered.includes(pid))) changePrograms(programIds.filter((pid) => covered.includes(pid)));
   }
 
-  function changeProgram(next: string) {
+  /** The programmes ticked, in the order chosen; the initiatives of a programme dropped go with it. */
+  function changePrograms(next: string[]) {
     touch("programId", "initiativeIds");
-    setProgramId(next);
-    setInitiativeIds([]);
+    const ordered = [...programIds.filter((pid) => next.includes(pid)), ...next.filter((pid) => !programIds.includes(pid))];
+    setProgramIds(ordered);
+    const kept = new Set(programs.filter((p) => ordered.includes(p.id)).flatMap((p) => p.initiatives.map((i) => i.id)));
+    setInitiativeIds((ids) => ids.filter((iid) => kept.has(iid)));
+  }
+
+  /** The initiatives ticked in one programme's list; the other programmes' stay as they are. */
+  function changeInitiatives(program: WizardProgram, next: string[]) {
+    touch("initiativeIds");
+    const own = new Set(program.initiatives.map((i) => i.id));
+    setInitiativeIds((ids) => [...ids.filter((iid) => !own.has(iid) || next.includes(iid)), ...next.filter((iid) => !ids.includes(iid))]);
   }
   const [startDate, setStartDate] = useState(defaults.startDate);
   const [endDate, setEndDate] = useState(defaults.endDate);
@@ -392,8 +411,18 @@ export function RequestWizard({
     cancelAutosave();
     setBusy("move");
     const ok = await save();
+    // Moving forward: the steps being left must pass the completeness check first, so nothing is
+    // left to fix at the end. Going back is always allowed.
+    const blocking = ok && index > step ? await stepsBlocking(step, index) : [];
     setBusy(null);
     if (!ok) return;
+    if (blocking === null || blocking.length) {
+      setMissing(blocking ?? []);
+      setFailure(blocking ? STEP_BLOCKED : "تعذّر التحقق من البيانات. أعيدوا المحاولة.");
+      if (blocking?.[0]) showField(blocking[0].field);
+      else scrollTop();
+      return;
+    }
     if (!requestId && created.current) {
       router.replace(`/association/requests/${created.current}/edit?step=${index}`, { scroll: false });
       return;
@@ -402,6 +431,18 @@ export function RequestWizard({
     setMissing([]);
     setStep(index);
     scrollTop();
+  }
+
+  /** What the server's check still refuses in the steps from `from` up to (not including) `to`; null if it could not run. */
+  async function stepsBlocking(from: number, to: number): Promise<MissingItem[] | null> {
+    const rid = created.current ?? id;
+    if (!rid) return null;
+    const r = await checkRequestAction(rid).catch(() => null);
+    if (!r?.ok) return null;
+    return (r.missing ?? []).filter((m) => {
+      const at = steps.findIndex((s) => s.key === stepOf(m.field));
+      return at >= from && at < to;
+    });
   }
 
   async function saveAndLeave() {
@@ -435,7 +476,7 @@ export function RequestWizard({
     setBusy(null);
     setErrors(r.errors ?? {});
     setMissing(r.missing ?? []);
-    setFailure(r.message ?? "لم يُرسل الطلب.");
+    setFailure(r.missing?.length ? SEND_BLOCKED : (r.message ?? "لم يُرسل الطلب."));
     const first = r.missing?.[0]?.field ?? Object.keys(r.errors ?? {})[0];
     if (first && stepOf(first) !== "review") showField(first);
     else scrollTop();
@@ -457,10 +498,10 @@ export function RequestWizard({
   if (current.key === "review") {
     if (!values.trackId)
       needs.push({ label: "المسار المستهدف: لم يُختر بعد", field: "trackId" });
-    if (!values.programId)
-      needs.push({ label: "البرنامج: لم يُختر بعد", field: "programId" });
-    else if (initiativeIds.length === 0)
-      needs.push({ label: "المبادرات: لم تُختر مبادرة بعد", field: "initiativeIds" });
+    if (chosenPrograms.length === 0)
+      needs.push({ label: "البرامج: لم يُختر برنامج بعد", field: "programId" });
+    for (const p of chosenPrograms.filter((x) => !x.initiatives.some((i) => initiativeIds.includes(i.id))))
+      needs.push({ label: `المبادرات: اختاروا مبادرة من برنامج «${p.name}»`, field: "initiativeIds" });
     if (!values.requestTypeId)
       needs.push({ label: "نوع الطلب: لم يُختر بعد", field: "requestTypeId" });
     else if (requestType?.requiresDetail && !values.requestTypeDetail?.trim())
@@ -537,11 +578,7 @@ export function RequestWizard({
       {failure ? (
         <Alert
           tone="danger"
-          title={
-            missing.length
-              ? "لم يُرسل الطلب بعد. أكملوا ما يلي ثم أعيدوا الإرسال:"
-              : failure
-          }
+          title={failure}
           className="text-base"
         >
           {missing.length ? (
@@ -711,34 +748,52 @@ export function RequestWizard({
                 onChange={changeTrack}
                 error={err("trackId")}
               />
-              <SelectField
-                id="f-programId"
-                name="programId"
-                label="البرنامج *"
-                hint={track ? "برنامج رئاسة الشؤون الدينية الذي يندرج تحته مشروعكم." : "يُرجى اختيار المسار المستهدف أولًا."}
-                options={trackPrograms.map((p) => ({ id: p.id, name: p.name, description: p.description }))}
-                value={program ? programId : ""}
-                onChange={changeProgram}
-                disabled={!track}
-                placeholder={track ? "يُرجى اختيار البرنامج" : "يُرجى اختيار المسار المستهدف أولًا"}
-                error={err("programId")}
-              />
-              {program ? (
+              {/* What is sent: one «programIds» per programme, the main one first, and the initiatives in order. */}
+              <input type="hidden" name="scopeSent" value="1" />
+              {chosenPrograms.map((p) => (
+                <input key={p.id} type="hidden" name="programIds" value={p.id} />
+              ))}
+              {chosenInitiatives.map((iid) => (
+                <input key={iid} type="hidden" name="initiativeIds" value={iid} />
+              ))}
+              {track ? (
                 <CheckList
-                  id="f-initiativeIds"
-                  name="initiativeIds"
-                  label="المبادرات *"
-                  hint="اختاروا مبادرة واحدة أو أكثر من مبادرات البرنامج يخدمها مشروعكم."
-                  options={program.initiatives.map((i) => ({ value: i.id, label: i.name, number: i.number }))}
-                  values={initiativeIds}
-                  onChange={(next) => {
-                    touch("initiativeIds");
-                    setInitiativeIds(next);
-                  }}
-                  error={err("initiativeIds")}
-                  empty="لا توجد مبادرات متاحة في هذا البرنامج."
+                  id="f-programId"
+                  label="البرامج *"
+                  hint="اختاروا برنامجًا أو أكثر من برامج رئاسة الشؤون الدينية يندرج تحتها مشروعكم؛ تظهر مبادرات كل برنامج تختارونه تحته."
+                  options={trackPrograms.map((p) => ({ value: p.id, label: p.name, number: p.number }))}
+                  values={trackPrograms.map((p) => p.id).filter((pid) => programIds.includes(pid))}
+                  onChange={changePrograms}
+                  error={err("programId")}
+                  empty="لا توجد برامج متاحة في هذا المسار."
                 />
-              ) : null}
+              ) : (
+                <SelectField
+                  id="f-programId"
+                  name="programPlaceholder"
+                  label="البرامج *"
+                  hint="يُرجى اختيار المسار المستهدف أولًا."
+                  options={[]}
+                  value=""
+                  onChange={() => undefined}
+                  disabled
+                  placeholder="يُرجى اختيار المسار المستهدف أولًا"
+                />
+              )}
+              {chosenPrograms.map((p, index) => (
+                <div key={p.id} className="rounded-lg border border-line bg-surface-muted/50 p-4">
+                  <CheckList
+                    id={index === 0 ? "f-initiativeIds" : `f-initiativeIds-${p.id}`}
+                    label={`مبادرات برنامج «${p.name}» *`}
+                    hint="اختاروا مبادرة واحدة أو أكثر من مبادرات هذا البرنامج يخدمها مشروعكم."
+                    options={p.initiatives.map((i) => ({ value: i.id, label: i.name, number: i.number }))}
+                    values={p.initiatives.map((i) => i.id).filter((iid) => initiativeIds.includes(iid))}
+                    onChange={(next) => changeInitiatives(p, next)}
+                    error={index === 0 ? err("initiativeIds") : undefined}
+                    empty="لا توجد مبادرات متاحة في هذا البرنامج."
+                  />
+                </div>
+              ))}
             </section>
 
             <section
@@ -970,19 +1025,15 @@ export function RequestWizard({
                 <ReviewRow label="المسار المستهدف" missing={!values.trackId}>
                   {nameOf(tracks, values.trackId)}
                 </ReviewRow>
-                <ReviewRow label="البرنامج" missing={!program}>
-                  {program?.name}
-                </ReviewRow>
-                <ReviewRow label="المبادرات" missing={initiativeIds.length === 0}>
-                  <ul className="flex flex-col gap-1">
-                    {(program?.initiatives ?? [])
-                      .filter((i) => initiativeIds.includes(i.id))
-                      .map((i) => (
-                        <li key={i.id}>
-                          {toArabicDigits(i.number)}. {i.name}
-                        </li>
-                      ))}
-                  </ul>
+                <ReviewRow label="البرامج والمبادرات" missing={chosenPrograms.length === 0}>
+                  <ProgramList
+                    programs={chosenPrograms.map((p) => ({
+                      id: p.id,
+                      number: p.number,
+                      name: p.name,
+                      initiatives: p.initiatives.filter((i) => initiativeIds.includes(i.id)),
+                    }))}
+                  />
                 </ReviewRow>
               </ReviewBlock>
 
@@ -1007,31 +1058,13 @@ export function RequestWizard({
                   label={GENERAL_FIELD_LABELS.goals}
                   missing={!values.goals?.trim()}
                 >
-                  <ul className="flex flex-col gap-1">
-                    {goals.filter((g) => g.goal.trim()).map((g, i) => (
-                      <li key={i} className="flex flex-wrap gap-x-2">
-                        <span>{g.goal}</span>
-                        <span className={g.measure.trim() ? "text-ink-muted" : "text-st-warn"}>
-                          {g.measure.trim() ? `مؤشر القياس: ${g.measure}` : "مؤشر القياس لم يُكتب"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <GoalsTable goals={goals} />
                 </ReviewRow>
                 <ReviewRow
                   label={GENERAL_FIELD_LABELS.expectedBeneficiaries}
                   missing={!values.expectedBeneficiaries?.trim()}
                 >
-                  <ul className="flex flex-col gap-1">
-                    {parseTargetGroups(groupsText).map((g, i) => (
-                      <li key={i} className="flex flex-wrap gap-x-2">
-                        <span>{g.name}</span>
-                        <span className={cn("t-figure font-semibold", g.count ? "text-ink" : "text-st-warn")}>
-                          {g.count ? `${formatNumber(Number(g.count))} مستفيد` : "العدد لم يُكتب"}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
+                  <TargetGroupsTable value={groupsText} />
                 </ReviewRow>
                 <ReviewRow
                   label={GENERAL_FIELD_LABELS.estimatedBudget}

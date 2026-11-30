@@ -3,6 +3,8 @@ import Image from "next/image";
 import { notFound } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { VerificationQr } from "@/components/requests/verification-qr";
+import { ProgramList } from "@/components/requests/program-list";
+import { GoalsTable, TargetGroupsTable } from "@/components/requests/structured-lists";
 import { RefNumber } from "@/components/ui/ref-number";
 import { brand } from "@/config/brand";
 import { formatHijri, formatNumber, formatTime, toArabicDigits } from "@/lib/format";
@@ -212,20 +214,8 @@ async function RequestDocument({ params }: { params: Promise<{ id: string }> }) 
             rows={[
               ["المسار المستهدف", text(r.track?.name ?? null)],
               ["نوع الطلب", text(requestTypeLabel(r.requestType, r.requestTypeDetail))],
-              ...(r.program
-                ? ([
-                    ["البرنامج", <>{toArabicDigits(r.program.number)}. {r.program.name}</>],
-                    [
-                      r.initiatives.length > 1 ? "المبادرات" : "المبادرة",
-                      <>
-                        {r.initiatives.map((i) => (
-                          <span key={i.id} className="block">
-                            {toArabicDigits(i.number)}. {i.name}
-                          </span>
-                        ))}
-                      </>,
-                    ],
-                  ] as [string, ReactNode][])
+              ...(r.programs.length
+                ? ([[r.programs.length > 1 ? "البرامج والمبادرات" : "البرنامج والمبادرات", <ProgramList key="p" programs={r.programs} />]] as [string, ReactNode][])
                 : []),
             ]}
           />
@@ -236,10 +226,10 @@ async function RequestDocument({ params }: { params: Promise<{ id: string }> }) 
             rows={[
               ["اسم البرنامج المقترح", <span key="t" className="font-bold">{text(r.title)}</span>],
               ["وصف المشروع", text(r.description)],
-              ["الأهداف والمخرجات المتوقعة", text(r.goals)],
+              ["الأهداف والمخرجات المتوقعة", <GoalsTable key="g" value={r.goals} />],
               ...(r.targetAudience ? ([["الفئة المستهدفة", text(r.targetAudience)]] as [string, ReactNode][]) : []),
               ...(r.location ? ([["مكان التنفيذ", text(r.location)]] as [string, ReactNode][]) : []),
-              ["الفئات المستهدفة", text(r.expectedBeneficiaries)],
+              ["الفئات المستهدفة", <TargetGroupsTable key="b" value={r.expectedBeneficiaries} />],
               ["الميزانية التقديرية", r.estimatedBudget !== null ? `${formatNumber(r.estimatedBudget)} ر.س` : empty],
               ["تاريخ البداية", dateValue(r.startDate)],
               ["تاريخ النهاية", dateValue(r.endDate)],

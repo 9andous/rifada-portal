@@ -61,8 +61,13 @@ export const draftSchema = z.object({
   trackId: choice("المسار المختار غير صالح."),
   requestTypeId: choice("نوع الطلب المختار غير صالح."),
   requestTypeDetail: text("نوع الطلب", REQUEST_LIMITS.requestTypeDetail).default(""),
-  // Left out (undefined): the programme and initiatives stay as they are; "" clears them (D-151).
-  programId: z.string().trim().max(40, "البرنامج المختار غير صالح.").optional(),
+  // Left out (undefined): the programmes and initiatives stay as they are; [] clears them (D-151).
+  // Several programmes may be chosen, the main one first (owner's review, 2026-11-12).
+  programIds: z
+    .array(z.string().trim().regex(/^[a-z0-9]{8,40}$/, "البرنامج المختار غير صالح."))
+    .max(20, "اخترتم برامج أكثر من المسموح.")
+    .transform((ids) => [...new Set(ids)])
+    .optional(),
   // The initiatives of the programme, in the order the association ticked them (D-151).
   initiativeIds: z
     .array(z.string().trim().regex(/^[a-z0-9]{8,40}$/, "المبادرة المختارة غير صالحة."))
@@ -89,7 +94,13 @@ export function draftFromForm(formData: FormData): Record<string, unknown> {
     trackId: get("trackId"),
     requestTypeId: get("requestTypeId"),
     requestTypeDetail: get("requestTypeDetail"),
-    programId: formData.has("programId") ? get("programId") : undefined,
+    // The form always sends «scopeSent»; one «programIds» per chosen programme. A lone «programId»
+    // (older clients) is the single programme.
+    programIds: formData.has("scopeSent")
+      ? formData.getAll("programIds").map(String).filter(Boolean)
+      : formData.has("programId")
+        ? [get("programId")].filter(Boolean)
+        : undefined,
     initiativeIds: formData.getAll("initiativeIds").map(String),
     title: get("title"),
     description: get("description"),

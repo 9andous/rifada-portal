@@ -27,14 +27,12 @@ const optionalUrl = z
   .nullable()
   .default(null);
 
-const optionalPhone = z
+/** A Saudi national ID (starts with 1) or iqama (starts with 2): ten digits. */
+export const nationalIdSchema = z
   .string()
   .trim()
-  .transform((v) => toWesternDigits(v).replace(/[\s-]/g, ""))
-  .transform((v) => (v === "" ? null : v))
-  .refine((v) => v === null || /^(\+?966|0)?5[0-9]{8}$/.test(v), "أدخل رقم جوال سعوديًا صحيحًا، مثل ٠٥٠١٢٣٤٥٦٧.")
-  .nullable()
-  .default(null);
+  .transform(toWesternDigits)
+  .pipe(z.string().regex(/^[12][0-9]{9}$/, "أدخل رقم الهوية الوطنية أو الإقامة: عشرة أرقام تبدأ بـ ١ أو ٢."));
 
 export const licenseNumberSchema = z
   .string()
@@ -46,7 +44,6 @@ export const licenseNumberSchema = z
 export const inviteSchema = z.object({
   name: z.string().trim().min(3, "أدخل اسم الجمعية كما في الترخيص.").max(150, "اسم الجمعية طويل جدًا."),
   officerName: fullNameSchema,
-  secondOfficerName: fullNameSchema,
   website: optionalUrl,
   contactEmail: requiredEmail,
   licenseNumber: licenseNumberSchema,
@@ -71,7 +68,8 @@ const completionFields = z.object({
   serviceSite: z.enum(SERVICE_SITE_KEYS as [ServiceSite, ...ServiceSite[]], { error: "اختر مكان تقديم الخدمة: مكة المكرمة أو المدينة المنورة." }),
   servicePlaces: z.array(z.string()).default([]),
   officerPhone: requiredPhone,
-  secondOfficerPhone: optionalPhone,
+  /** The first officer's national ID or iqama: who is behind the association's account (D-154). */
+  officerNationalId: nationalIdSchema,
   pledge: z.literal("on", { error: "يلزم التعهد بالالتزام بقيم الرئاسة وصحة البيانات." }),
 });
 
@@ -116,7 +114,7 @@ export const REGISTRATION_FIELD_STEP: Record<string, number> = {
   serviceSite: 2,
   servicePlaces: 2,
   officerPhone: 3,
-  secondOfficerPhone: 3,
+  officerNationalId: 3,
   letter: 4,
   pledge: 4,
 };

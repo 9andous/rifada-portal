@@ -93,6 +93,25 @@ export function formatGoals(goals: readonly RequestGoal[]): string {
     .join("\n");
 }
 
+export type ProgramRef = { id: string; number: number; name: string };
+export type ProgramGroup<I> = ProgramRef & { initiatives: I[] };
+
+/**
+ * A request's programmes with their chosen initiatives (owner's review, 2026-11-12: a request may
+ * cover several programmes). The main programme (`Request.programId`) comes first, then the others in
+ * the order their first initiative was ticked. The programmes are those of the initiatives, so the
+ * sealed initiatives fix them too.
+ */
+export function groupByProgram<I extends { id: string; program: ProgramRef }>(main: ProgramRef | null, initiatives: readonly I[]): ProgramGroup<Omit<I, "program">>[] {
+  const groups: ProgramGroup<Omit<I, "program">>[] = main ? [{ id: main.id, number: main.number, name: main.name, initiatives: [] }] : [];
+  for (const { program, ...rest } of initiatives) {
+    let g = groups.find((x) => x.id === program.id);
+    if (!g) groups.push((g = { id: program.id, number: program.number, name: program.name, initiatives: [] }));
+    g.initiatives.push(rest);
+  }
+  return groups;
+}
+
 /** «نوع الطلب» as shown: the type's name, with what the association wrote for «أخرى» and the like (D-151). */
 export function requestTypeLabel(type: { name: string } | null | undefined, detail: string | null | undefined): string | null {
   if (!type) return null;

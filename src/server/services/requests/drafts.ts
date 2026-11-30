@@ -75,24 +75,38 @@ export async function newRequestOptions(actor: Actor) {
 }
 
 /**
- * Checks the programme and initiatives against the track (D-151); null when they fit. Initiatives
+ * Checks the programmes and initiatives against the track (D-151, 2026-11-12); null when they fit.
+ * Every programme must be of the track, every initiative of one of them. Initiatives and programmes
  * already on the request may stay when archived since; new ones must be available.
  */
-async function checkScope(trackId: string, programId: string, initiativeIds: string[], kept: string[]) {
-  const program = await db.program.findFirst({
-    where: { id: programId, ...availableProgramWhere },
-    select: { id: true, tracks: { where: { trackId }, select: { trackId: true } } },
+async function checkScope(trackId: string, programIds: string[], initiativeIds: string[], keptPrograms: string[], kept: string[]) {
+  const freshPrograms = programIds.filter((p) => !keptPrograms.includes(p));
+  const programs = await db.program.findMany({
+    where: { id: { in: programIds } },
+    select: { id: true, isActive: true, archivedAt: true, tracks: { where: { trackId }, select: { trackId: true } } },
   });
-  if (!program) return fieldRefusal("programId", REQUEST_MSG.programUnavailable);
-  if (trackId && program.tracks.length === 0) return fieldRefusal("programId", REQUEST_MSG.programOutsideTrack);
+  if (programs.length !== programIds.length) return fieldRefusal("programId", REQUEST_MSG.programUnavailable);
+  if (programs.some((p) => freshPrograms.includes(p.id) && (!p.isActive || p.archivedAt))) return fieldRefusal("programId", REQUEST_MSG.programUnavailable);
+  if (trackId && programs.some((p) => p.tracks.length === 0)) return fieldRefusal("programId", REQUEST_MSG.programOutsideTrack);
   const fresh = initiativeIds.filter((i) => !kept.includes(i));
   const old = initiativeIds.filter((i) => kept.includes(i));
   const [freshFound, oldFound] = await Promise.all([
-    fresh.length ? db.initiative.count({ where: { id: { in: fresh }, programId, ...availableInitiativeWhere } }) : 0,
-    old.length ? db.initiative.count({ where: { id: { in: old }, programId } }) : 0,
+    fresh.length ? db.initiative.count({ where: { id: { in: fresh }, programId: { in: programIds }, ...availableInitiativeWhere } }) : 0,
+    old.length ? db.initiative.count({ where: { id: { in: old }, programId: { in: programIds } } }) : 0,
   ]);
   if (freshFound !== fresh.length || oldFound !== old.length) return fieldRefusal("initiativeIds", REQUEST_MSG.initiativesUnavailable);
   return null;
+}
+
+/** The request's programmes as stored: the main one, then those of its initiatives in order. */
+async function storedProgramIds(programId: string | null, initiativeIds: string[]): Promise<string[]> {
+  const rows = initiativeIds.length ? await db.initiative.findMany({ where: { id: { in: initiativeIds } }, select: { id: true, programId: true } }) : [];
+  const ids = programId ? [programId] : [];
+  for (const iid of initiativeIds) {
+    const pid = rows.find((r) => r.id === iid)?.programId;
+    if (pid && !ids.includes(pid)) ids.push(pid);
+  }
+  return ids;
 }
 
 /** Checks a track and request type choice; null when both are available. */
@@ -153,7 +167,9 @@ const toDate = (value: string) => (value ? new Date(`${value}T00:00:00Z`) : null
 /** Saves the form (D-123, D-151): the track, the request type, the programme and initiatives and the general fields. */
 export async function saveDraft(actor: Actor, id: string, raw: unknown): Promise<Result> {
   assertCan(actor, "requests.editDraft");
-  const parsed = draftSchema.safeParse(raw);
+  // A single «programId» (callers from before several programmes, 2026-11-12) is a one-item list.
+  const legacy = raw && typeof raw === "object" && "programId" in raw && !("programIds" in raw) ? (raw as { programId: unknown }).programId : undefined;
+  const parsed = draftSchema.safeParse(typeof legacy === "string" ? { ...(raw as object), programIds: legacy ? [legacy] : [] } : raw);
   if (!parsed.success) return { ok: false, errors: fieldErrors(parsed.error) };
   const input = parsed.data;
   if (!(await activeAssociation(actor))) return refuse(REQUEST_MSG.associationInactive);
@@ -168,12 +184,16 @@ export async function saveDraft(actor: Actor, id: string, raw: unknown): Promise
     if (refused) return refused;
   }
   // The programme and initiatives (D-151): left out keeps them, an empty programme clears them.
+  // Several programmes may be chosen (2026-11-12): the first is stored as the main one, and each
+  // other is the programme of one of the chosen initiatives.
   const keptIds = request.initiatives.map((l) => l.initiativeId);
-  const programId = input.programId === undefined ? request.programId : input.programId || null;
-  const initiativeIds = input.programId === undefined ? keptIds : programId ? input.initiativeIds : [];
+  const keptPrograms = await storedProgramIds(request.programId, keptIds);
+  const programIds = input.programIds === undefined ? keptPrograms : input.programIds;
+  const programId = programIds[0] ?? null;
+  const initiativeIds = input.programIds === undefined ? keptIds : programIds.length ? input.initiativeIds : [];
   const scopeChanged = programId !== request.programId || initiativeIds.join() !== keptIds.join();
-  if (programId && (scopeChanged || trackId !== request.trackId)) {
-    const refused = await checkScope(trackId, programId, initiativeIds, programId === request.programId ? keptIds : []);
+  if (programIds.length && (scopeChanged || programIds.join() !== keptPrograms.join() || trackId !== request.trackId)) {
+    const refused = await checkScope(trackId, programIds, initiativeIds, keptPrograms, keptIds);
     if (refused) return refused;
   }
 

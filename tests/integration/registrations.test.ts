@@ -16,10 +16,12 @@ import {
   getRegistration,
   listRegistrations,
   lookupRegistration,
+  markRegistrationOpened,
   registrationCounts,
   registrationLetter,
   rejectRegistration,
   renewInvitation,
+  startSelfRegistration,
   submitCompletion,
 } from "@/server/services/registrations";
 import { openImage } from "@/server/services/images";
@@ -49,7 +51,6 @@ function rawInvite(overrides: Record<string, unknown> = {}) {
   return {
     name: `جمعية سقيا الحرم ${seq}`,
     officerName: "فهد بن سعد",
-    secondOfficerName: "سعد بن فهد",
     website: "",
     contactEmail: `Info${seq}@Example.org`,
     licenseNumber: `${1000 + seq}`,
@@ -67,7 +68,7 @@ function rawCompletion(overrides: Record<string, unknown> = {}) {
     serviceSite: "MAKKAH",
     servicePlaces: ["masaa", "mataf"],
     officerPhone: "0551234567",
-    secondOfficerPhone: "",
+    officerNationalId: `1${String(seq).padStart(9, "0")}`,
     pledge: "on",
     ...overrides,
   };
@@ -116,7 +117,7 @@ describe("registrations: validation", () => {
     expect(input.licenseNumber).toBe("1234");
     expect(input.contactEmail).toMatch(/^info\d+@example\.org$/);
     expect(input.website).toBeNull();
-    expect(inviteSchema.safeParse(rawInvite({ secondOfficerName: "" })).success).toBe(false);
+    expect(inviteSchema.safeParse(rawInvite({ officerName: "" })).success).toBe(false);
     expect(inviteSchema.safeParse(rawInvite({ contactEmail: "" })).success).toBe(false);
   });
 
@@ -166,7 +167,7 @@ describe("registrations: the invitation", () => {
   it("shows the super admin's fields while open, and nothing once expired, used or unknown", async () => {
     const now = new Date();
     const invite = await invited({}, now);
-    expect(await getInvitation(invite.token, now)).toMatchObject({ state: "open", officerName: "فهد بن سعد", secondOfficerName: "سعد بن فهد" });
+    expect(await getInvitation(invite.token, now)).toMatchObject({ state: "open", officerName: "فهد بن سعد" });
     expect(await getInvitation(invite.token, new Date(now.getTime() + 49 * HOUR))).toEqual({ state: "expired" });
     expect(await getInvitation("x".repeat(43))).toEqual({ state: "invalid" });
     expect(await getInvitation("short")).toEqual({ state: "invalid" });
@@ -184,6 +185,25 @@ describe("registrations: the invitation", () => {
     expect((await getInvitation(invite.token)).state).toBe("invalid");
     expect(await renewInvitation(admin, invite.id, 5)).toMatchObject({ ok: false });
     expect((await createInvitation(admin, inviteSchema.parse(rawInvite({ licenseNumber: "4242" })))).ok).toBe(true);
+  });
+});
+
+describe("registrations: self-registration from the public site", () => {
+  it("opens the association's own link, reopens it for the same licence and email, and goes to review", async () => {
+    const input = inviteSchema.parse(rawInvite({ licenseNumber: "5151", contactEmail: "self@example.org" }));
+    const first = await startSelfRegistration(input);
+    if (!first.ok) throw new Error(JSON.stringify(first));
+    const row = await db.associationRegistration.findUniqueOrThrow({ where: { inviteToken: first.token } });
+    expect(row).toMatchObject({ status: "INVITED", invitedById: null });
+    expect(await db.auditLog.count({ where: { action: "registration.started", entityId: row.id, actorId: null } })).toBe(1);
+    expect(await startSelfRegistration(input)).toEqual({ ok: true, token: first.token });
+    const otherEmail = await startSelfRegistration(inviteSchema.parse(rawInvite({ licenseNumber: "5151" })));
+    expect(!otherEmail.ok && otherEmail.errors?.licenseNumber).toMatch(/متابعة طلب التسجيل/);
+
+    const letterUploadId = await stage(row.id, "letter");
+    const sent = await submitCompletion(first.token, completionSchema.parse(rawCompletion()), { letterUploadId });
+    expect(sent.ok).toBe(true);
+    expect(await approveRegistration(admin, row.id, "")).toMatchObject({ ok: true });
   });
 });
 
@@ -205,7 +225,7 @@ describe("registrations: the association's part", () => {
     expect(row.letterKey).toMatch(/^attachments\//);
     expect(row.submittedAt).not.toBeNull();
     expect(await db.user.count({ where: { email: row.contactEmail! } })).toBe(0);
-    expect((await getInvitation(invite.token)).state).toBe("used");
+    expect(await getInvitation(invite.token)).toMatchObject({ state: "used", referenceNo: expect.any(String), licenseNumber: expect.any(String) });
 
     const again = await submitCompletion(invite.token, completionSchema.parse(rawCompletion()), { letterUploadId: await stage(invite.id, "letter").catch(() => null) });
     expect(again.ok).toBe(false);
@@ -256,6 +276,7 @@ describe("registrations: permissions", () => {
         () => listRegistrations(actor, "PENDING"),
         () => registrationCounts(actor),
         () => getRegistration(actor, row.id),
+        () => markRegistrationOpened(actor, row.id),
         () => approveRegistration(actor, row.id, ""),
         () => rejectRegistration(actor, row.id, "بيانات غير مكتملة"),
       ];
@@ -267,19 +288,34 @@ describe("registrations: permissions", () => {
   });
 });
 
+describe("registrations: «جديد»", () => {
+  it("lists the newest application first, marked new until a reviewer opens it", async () => {
+    const first = await completed();
+    const second = await completed();
+    let page = await listRegistrations(admin, "PENDING");
+    expect(page.items.map((r) => r.id)).toEqual([second.row.id, first.row.id]);
+    expect(page.items.every((r) => r.openedAt === null)).toBe(true);
+
+    await markRegistrationOpened(admin, second.row.id);
+    page = await listRegistrations(admin, "PENDING");
+    expect(page.items.find((r) => r.id === second.row.id)?.openedAt).toBeInstanceOf(Date);
+    expect(page.items.find((r) => r.id === first.row.id)?.openedAt).toBeNull();
+  });
+});
+
 describe("registrations: decisions", () => {
-  it("approval creates the association and an account signed in by email with a temporary password", async () => {
+  it("approval creates the association and an account signed in by licence number with a temporary password", async () => {
     const { row, referenceNo } = await completed();
     const result = await approveRegistration(admin, row.id, "تحقق من الترخيص");
     if (!result.ok) throw new Error(JSON.stringify(result));
-    expect(result.credentials?.username).toBe(row.contactEmail);
+    expect(result.credentials?.username).toBe(row.licenseNumber);
 
     const reg = await db.associationRegistration.findUniqueOrThrow({ where: { id: row.id } });
     expect(reg).toMatchObject({ status: "APPROVED", reviewedById: admin.id });
     const association = await db.association.findUniqueOrThrow({ where: { id: reg.associationId! }, include: { officer: true } });
     expect(association).toMatchObject({ licenseNumber: row.licenseNumber, city: "مكة المكرمة", contactName: "فهد بن سعد" });
     expect(association.officer).toMatchObject({ email: row.contactEmail, role: "ASSOCIATION_OFFICER", mustChangePassword: true, name: "فهد بن سعد" });
-    expect(association.officer?.username).toMatch(/^[a-z0-9][a-z0-9._]*$/);
+    expect(association.officer).toMatchObject({ username: row.licenseNumber, nationalId: row.officerNationalId });
     const account = await db.account.findFirstOrThrow({ where: { userId: association.officer!.id, providerId: "credential" } });
     expect(await verifyPassword({ hash: account.password!, password: result.credentials!.password })).toBe(true);
 
@@ -288,7 +324,17 @@ describe("registrations: decisions", () => {
     expect(JSON.stringify(await db.auditLog.findMany())).not.toContain(result.credentials!.password);
 
     expect(await approveRegistration(admin, row.id, "")).toMatchObject({ ok: false });
-    expect(await lookupRegistration(referenceNo, row.licenseNumber)).toMatchObject({ status: "APPROVED", signIn: row.contactEmail });
+    expect(await lookupRegistration(referenceNo, row.licenseNumber)).toMatchObject({ status: "APPROVED", signIn: row.licenseNumber });
+  });
+
+  it("refuses a licence number already used as a sign-in name, and an officer ID that belongs to an account (D-154)", async () => {
+    await db.user.update({ where: { id: ctx.users.manager.id }, data: { username: "6060", nationalId: "1000000999" } });
+    const taken = await createInvitation(admin, inviteSchema.parse(rawInvite({ licenseNumber: "6060" })));
+    expect(!taken.ok && taken.errors?.licenseNumber).toBeTruthy();
+    const invite = await invited();
+    const letterUploadId = await stage(invite.id, "letter");
+    const sent = await submitCompletion(invite.token, completionSchema.parse(rawCompletion({ officerNationalId: "1000000999" })), { letterUploadId });
+    expect(sent).toMatchObject({ ok: false, errors: { officerNationalId: expect.any(String) } });
   });
 
   it("approval is refused when the email was taken meanwhile, leaving the application pending", async () => {

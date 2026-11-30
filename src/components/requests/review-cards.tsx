@@ -5,6 +5,7 @@ import { DateDisplay } from "@/components/ui/date-display";
 import { Panel, PanelHeader, StatusText } from "@/components/ui/surface";
 import { Timeline, TimelineItem, TimelineText } from "@/components/ui/timeline";
 import { REVIEW_CRITERIA } from "@/config/review-criteria";
+import { ProgramList, type ProgramGroupView } from "./program-list";
 import { cn } from "@/lib/cn";
 import { formatNumber, toArabicDigits } from "@/lib/format";
 import { DECISION_STATUS, RECOMMENDATION_LABELS, RECOMMENDATION_TONES } from "@/lib/requests";
@@ -22,17 +23,14 @@ import type { ReviewView, ScopeSnapshotView, TimelineEntry } from "@/server/serv
  */
 export function ScopeCards({
   track,
-  requestType,
   trackPrograms,
-  program,
-  initiatives,
+  programs,
   editor,
 }: {
   track: { number: number; name: string } | null;
-  requestType: string | null;
   trackPrograms: { id: string; number: number; name: string }[];
-  program: { id: string; number: number; name: string } | null;
-  initiatives: { id: string; number: number; name: string }[];
+  /** The chosen programmes, the main one first, each with its chosen initiatives (2026-11-12). */
+  programs: ProgramGroupView[];
   editor?: ReactNode;
 }) {
   return (
@@ -41,26 +39,11 @@ export function ScopeCards({
         <dl className="flex min-w-0 flex-1 flex-col gap-2.5">
           <ScopeRow label="المسار">
             <span className="font-bold text-brand-ink">{track ? track.name : "لم يُحدَّد"}</span>
-            {requestType ? <span className="text-ink-muted"> · {requestType}</span> : null}
           </ScopeRow>
-          {program ? (
-            <>
-              <ScopeRow label="البرنامج">
-                <span className="font-semibold text-ink">{program.name}</span>
-              </ScopeRow>
-              {initiatives.length ? (
-                <ScopeRow label={initiatives.length > 1 ? "المبادرات" : "المبادرة"}>
-                  <ol className="flex flex-col gap-1">
-                    {initiatives.map((i) => (
-                      <li key={i.id} className="flex gap-1.5 text-ink">
-                        <span className="t-figure shrink-0 text-ink-muted">{toArabicDigits(i.number)}.</span>
-                        <span className="min-w-0">{i.name}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </ScopeRow>
-              ) : null}
-            </>
+          {programs.length ? (
+            <ScopeRow label={programs.length > 1 ? "البرامج" : "البرنامج"}>
+              <ProgramList programs={programs} />
+            </ScopeRow>
           ) : (
             <ScopeRow label="البرامج">
               {trackPrograms.length ? (
@@ -183,7 +166,10 @@ function SealStamp({ role, name, serial, at, verifyCode }: { role: string; name:
   );
 }
 
-const scopeLine = (s: ScopeSnapshotView) => (s.program ? `${s.program.name} ← ${s.initiatives.map((i) => `${toArabicDigits(i.number)}. ${i.name}`).join("، ")}` : "غير مصنّف");
+const scopeLine = (s: ScopeSnapshotView) => {
+  const programs = s.programs ?? (s.program ? [s.program] : []);
+  return programs.length ? `${programs.map((p) => p.name).join(" + ")} ← ${s.initiatives.map((i) => `${toArabicDigits(i.number)}. ${i.name}`).join("، ")}` : "غير مصنّف";
+};
 
 type LogItem = { id: string; at: Date; node: ReactNode };
 

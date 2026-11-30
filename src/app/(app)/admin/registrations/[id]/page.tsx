@@ -7,6 +7,7 @@ import { PageBody } from "@/components/layout/app-shell";
 import { PageBand } from "@/components/layout/page-band";
 import { InviteActions } from "@/components/registration/invite-actions";
 import { InviteLink } from "@/components/registration/invite-link";
+import { MarkRegistrationOpened } from "@/components/registration/mark-registration-opened";
 import { RegistrationDecision } from "@/components/registration/registration-decision";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
 import { Avatar } from "@/components/ui/avatar";
@@ -52,6 +53,7 @@ export default async function RegistrationPage({ params }: PageProps<"/admin/reg
 
   return (
     <>
+      {r.status === "PENDING" && !r.openedAt ? <MarkRegistrationOpened id={r.id} /> : null}
       <PageBand
         compact
         eyebrow={
@@ -87,8 +89,8 @@ export default async function RegistrationPage({ params }: PageProps<"/admin/reg
               </div>
               <dl className="grid gap-x-8 gap-y-5 px-6 pb-6 sm:grid-cols-2">
                 <Info label="اسم الجمعية">{r.name}</Info>
-                <Info label="رقم الترخيص">{toArabicDigits(r.licenseNumber)}</Info>
-                <Info label="البريد الإلكتروني (اسم الدخول)" ltr>
+                <Info label="رقم الترخيص (اسم الدخول)">{toArabicDigits(r.licenseNumber)}</Info>
+                <Info label="البريد الإلكتروني" ltr>
                   {r.contactEmail}
                 </Info>
                 <Info label="موقع الويب" ltr>
@@ -106,7 +108,7 @@ export default async function RegistrationPage({ params }: PageProps<"/admin/reg
                 <Info label="تاريخ الإنشاء">
                   <span className="inline-flex flex-wrap items-baseline gap-x-1.5">
                     <DateDisplay date={r.createdAt} />
-                    {r.invitedBy ? <span className="t-caption">بواسطة {r.invitedBy.name}</span> : null}
+                    {r.invitedBy ? <span className="t-caption">بواسطة {r.invitedBy.name}</span> : r.inviteToken ? <span className="t-caption">بواسطة الجمعية من الموقع</span> : null}
                   </span>
                 </Info>
               </dl>
@@ -136,16 +138,24 @@ export default async function RegistrationPage({ params }: PageProps<"/admin/reg
             </Panel>
 
             <Panel>
-              <PanelHeader title="مسؤولا الجمعية" />
+              <PanelHeader title="مسؤول الجمعية" />
               <dl className="grid gap-x-8 gap-y-5 px-6 pb-6 sm:grid-cols-2">
-                <Info label="المسؤول الأول">{r.officerName}</Info>
-                <Info label="جوال المسؤول الأول" ltr>
+                <Info label="مسؤول الجمعية">{r.officerName}</Info>
+                <Info label="رقم الهوية" ltr>
+                  {r.officerNationalId}
+                </Info>
+                <Info label="جوال المسؤول" ltr>
                   {r.officerPhone}
                 </Info>
-                <Info label="المسؤول الثاني">{r.secondOfficerName}</Info>
-                <Info label="جوال المسؤول الثاني" ltr>
-                  {r.secondOfficerPhone}
-                </Info>
+                {/* Applications from before D-154 named a second officer. */}
+                {r.secondOfficerName ? (
+                  <>
+                    <Info label="المسؤول الثاني">{r.secondOfficerName}</Info>
+                    <Info label="جوال المسؤول الثاني" ltr>
+                      {r.secondOfficerPhone}
+                    </Info>
+                  </>
+                ) : null}
                 {legacy ? (
                   <>
                     <Info label="بريد المسؤول" ltr>
@@ -207,7 +217,9 @@ export default async function RegistrationPage({ params }: PageProps<"/admin/reg
                 <div className="p-5">
                   <RegistrationDecision
                     name={r.name}
-                    email={legacy ? null : r.contactEmail}
+                    email={legacy ? null : r.licenseNumber}
+                    // The deployment's public address (the online site's in production), for the sign-in message.
+                    siteUrl={(process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(/\/+$/, "")}
                     canDecide={r.status === "PENDING"}
                     approve={approveRegistrationAction.bind(null, r.id)}
                     reject={rejectRegistrationAction.bind(null, r.id)}

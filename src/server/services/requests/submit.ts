@@ -52,40 +52,8 @@ export async function submitRequest(actor: Actor, id: string, now: Date = new Da
       const claimed = await tx.request.updateMany({ where: { id, associationId, statusId: from.id }, data: { updatedAt: now } });
       if (claimed.count !== 1) return refuse(ALREADY_SUBMITTED);
 
-      const request = await tx.request.findUniqueOrThrow({
-        where: { id },
-        include: {
-          association: { select: { isActive: true } },
-          track: { select: { name: true, archivedAt: true } },
-          requestType: { select: { name: true, isActive: true, archivedAt: true, requiresDetail: true } },
-          program: { select: { name: true, isActive: true, archivedAt: true } },
-          initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { name: true, isActive: true, archivedAt: true, programId: true } } } },
-          attachments: { where: { ownerType: "REQUEST" }, select: { attachmentType: { select: { key: true } }, currentVersion: { select: { mime: true } } } },
-        },
-      });
-      // Initiative requirements no longer apply to new submissions (D-123), though the association chooses initiatives again (D-151).
-      const requirements: RequirementSpec[] = [];
+      const { request, missing, requirements } = await completenessOf(tx, id, allowedGroups, now);
       const firstSubmission = request.referenceNo === null;
-      const missing = checkCompleteness({
-        general: request,
-        custom: parseCustomValues(request.customFields),
-        requirements,
-        files: request.attachments.filter((a) => a.currentVersion).map((a) => ({ typeKey: a.attachmentType?.key ?? null, mime: a.currentVersion!.mime })),
-        allowedGroups,
-        availability: {
-          associationActive: request.association.isActive,
-          track: request.track ? { name: request.track.name, available: !request.track.archivedAt } : null,
-          requestType: request.requestType
-            ? { name: request.requestType.name, available: request.requestType.isActive && !request.requestType.archivedAt, requiresDetail: request.requestType.requiresDetail }
-            : null,
-          requestTypeDetail: request.requestTypeDetail,
-          // The association's programme and initiatives (D-151).
-          program: request.program ? { name: request.program.name, available: request.program.isActive && !request.program.archivedAt } : null,
-          initiatives: request.initiatives.map(({ initiative: i }) => ({ name: i.name, available: i.isActive && !i.archivedAt && i.programId === request.programId })),
-        },
-        firstSubmission,
-        today: riyadhDateString(now),
-      });
 
       await tx.completenessCheck.create({ data: { requestId: id, passed: missing.length === 0, missing, ranBy: "RULES", createdAt: now } });
       if (missing.length) {
@@ -155,4 +123,65 @@ export async function submitRequest(actor: Actor, id: string, now: Date = new Da
     if (error instanceof WorkflowRefusal) return refuse(error.message);
     throw error;
   }
+}
+
+/** The request as the completeness check reads it, and what it finds missing (nothing is written). */
+async function completenessOf(tx: Tx, id: string, allowedGroups: readonly string[], now: Date) {
+  const request = await tx.request.findUniqueOrThrow({
+    where: { id },
+    include: {
+      association: { select: { isActive: true } },
+      track: { select: { name: true, archivedAt: true } },
+      requestType: { select: { name: true, isActive: true, archivedAt: true, requiresDetail: true } },
+      program: { select: { name: true, isActive: true, archivedAt: true } },
+      initiatives: { orderBy: [{ sortOrder: "asc" }, { initiativeId: "asc" }], select: { initiative: { select: { name: true, isActive: true, archivedAt: true, programId: true, program: { select: { name: true, isActive: true, archivedAt: true, tracks: { select: { trackId: true } } } } } } } },
+      attachments: { where: { ownerType: "REQUEST" }, select: { attachmentType: { select: { key: true } }, currentVersion: { select: { mime: true } } } },
+    },
+  });
+  // Initiative requirements no longer apply to new submissions (D-123), though the association chooses initiatives again (D-151).
+  const requirements: RequirementSpec[] = [];
+  const firstSubmission = request.referenceNo === null;
+  const missing = checkCompleteness({
+    general: request,
+    custom: parseCustomValues(request.customFields),
+    requirements,
+    files: request.attachments.filter((a) => a.currentVersion).map((a) => ({ typeKey: a.attachmentType?.key ?? null, mime: a.currentVersion!.mime })),
+    allowedGroups,
+    availability: {
+      associationActive: request.association.isActive,
+      track: request.track ? { name: request.track.name, available: !request.track.archivedAt } : null,
+      requestType: request.requestType
+        ? { name: request.requestType.name, available: request.requestType.isActive && !request.requestType.archivedAt, requiresDetail: request.requestType.requiresDetail }
+        : null,
+      requestTypeDetail: request.requestTypeDetail,
+      // The association's programme and initiatives (D-151).
+      program: request.program ? { name: request.program.name, available: request.program.isActive && !request.program.archivedAt } : null,
+      // Several programmes may be chosen (2026-11-12): each initiative's programme must be open and of the track.
+      initiatives: request.initiatives.map(({ initiative: i }) => ({
+        name: i.name,
+        available: i.isActive && !i.archivedAt && i.program.isActive && !i.program.archivedAt && i.program.tracks.some((t) => t.trackId === request.trackId),
+      })),
+      otherPrograms: [...new Map(request.initiatives.filter(({ initiative: i }) => i.programId !== request.programId).map(({ initiative: i }) => [i.programId, i.program])).values()].map((p) => ({
+        name: p.name,
+        available: p.isActive && !p.archivedAt && p.tracks.some((t) => t.trackId === request.trackId),
+      })),
+      mainProgramHasInitiative: request.initiatives.some(({ initiative: i }) => i.programId === request.programId),
+    },
+    firstSubmission,
+    today: riyadhDateString(now),
+  });
+  return { request, missing, requirements };
+}
+
+/**
+ * The completeness check without submitting, so the association's form can hold «التالي» until
+ * the step being left is complete. Read-only: nothing is recorded or audited.
+ */
+export async function checkRequestCompleteness(actor: Actor, id: string, now: Date = new Date()): Promise<MissingItem[] | null> {
+  assertCan(actor, "requests.editDraft");
+  if (!actor.associationId) return null;
+  const own = await db.request.findFirst({ where: { id, associationId: actor.associationId }, select: { id: true } });
+  if (!own) return null;
+  const allowedGroups = await getSetting("uploads.allowedGroups");
+  return (await completenessOf(db, id, allowedGroups, now)).missing;
 }

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { UserForm } from "@/components/admin/user-form";
 import { PageBody } from "@/components/layout/app-shell";
+import { FreshOnReturn } from "@/components/layout/fresh-on-return";
 import { PageBand } from "@/components/layout/page-band";
 import { ForbiddenPage } from "@/components/states/forbidden-page";
 import { buttonClasses } from "@/components/ui/button";
@@ -37,7 +38,9 @@ export default async function NewUserPage() {
         <Panel className="mx-auto max-w-6xl">
           <PanelHeader title="بيانات الحساب" />
           <div className="px-6 pb-6">
-            <UserForm mode="create" action={createUserAction} tracks={options.tracks} associations={options.associations} />
+            <FreshOnReturn>
+              <UserForm mode="create" action={createUserAction} tracks={options.tracks} associations={options.associations} />
+            </FreshOnReturn>
           </div>
         </Panel>
       </PageBody>
