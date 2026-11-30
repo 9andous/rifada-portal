@@ -147,6 +147,7 @@ function placeholderPdf(label: string): Buffer {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === "production") throw new Error("Sample templates are never created with NODE_ENV=production.");
   const admin = await db.user.findFirst({ where: { role: "SUPER_ADMIN" }, orderBy: { createdAt: "asc" }, select: { id: true } });
   if (!admin) throw new Error("Run `npm run db:seed` first: the samples are recorded as uploaded by the super admin.");
   const root = path.resolve(process.env.STORAGE_DIR || "./storage");

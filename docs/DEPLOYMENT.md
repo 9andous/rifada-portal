@@ -37,7 +37,7 @@ reuse a value from a developer machine, from `.env.example`, or from any earlier
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | `postgresql://<user>:<password>@<host>:5432/rifada` |
+| `DATABASE_URL` | `postgresql://<user>:<password>@<host>:5432/rifada`. Use a letters-and-digits password (`openssl rand -hex 24`): characters such as `@ / : #` break the URL. Keep the database on a private network; for a database on another host add `?sslmode=require`. |
 | `BETTER_AUTH_SECRET` | A long random string: `openssl rand -base64 48` |
 | `BETTER_AUTH_URL` | The public URL, **must start with `https://`** (for example `https://portal.example.gov.sa`). Session cookies are marked `Secure` only when this is https. |
 | `SEAL_PRIVATE_KEY` | Ed25519 key for electronic seals: `npm run seal:keygen` (run it on a trusted machine and paste the output). **Back it up safely.** Losing or replacing it makes every sealed document fail verification. |
@@ -52,7 +52,10 @@ Recommendations:
 - Give the app a database role that can only read and write the app's tables. Run migrations with
   the owner role. Today the image runs migrations itself on start, so until that is split into a
   separate step the app role needs to own the schema.
-- Pass only the variables above into the app container, not a developer's whole `.env`.
+- `docker-compose.yml` passes the server's whole `.env` into the app container, so the production
+  `.env` should hold only the variables above (plus `POSTGRES_*` for the bundled `db` service).
+- Running migrations as a separate one-off job, and adding a container health check, are
+  recommended before go-live.
 
 ## 4. Reverse proxy (Caddy)
 
@@ -104,9 +107,9 @@ This loads the taxonomy, statuses and attachment types, and creates the first su
 from the server's `.env`.
 
 **Never run these against production:** `db:seed:dev-users`, `db:seed:dev-templates`,
-`db:seed:showcase`, `db:seed:rich-demo`, `db:seed:descriptions`, `db:reset`. They create demo data
-or wipe tables. `dev-users`, `showcase` and `rich-demo` refuse `NODE_ENV=production`; the others do
-not, so do not run them at all.
+`db:seed:showcase`, `db:seed:rich-demo` (demo data; each refuses `NODE_ENV=production`) and
+**`db:reset`, which drops the whole database** and has no production guard of its own.
+(`db:seed:descriptions` only fills empty programme descriptions and is safe.)
 
 ## 7. Backups
 
