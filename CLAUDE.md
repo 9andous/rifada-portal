@@ -1,7 +1,8 @@
 # Supervision portal — working conventions
 
-The product name «رفادة» was dropped (D-133): the interface shows the unit's name with the Presidency's
-logo. "rifada" survives only as an internal code name (repo, database, storage keys); never show it to users.
+The platform has no product name of its own (D-133, D-158): the interface shows the unit's official name,
+«وحدة إشرافية للإشراف الفني على المنظمات غير الربحية», with the Presidency's logo, and the unit's address `nps@prh.gov.sa`.
+Both live in `src/config/brand.ts`; never hard-code them or invent another name.
 
 Technical supervision portal for the Presidency of Religious Affairs' supervision unit over
 non-profit associations serving pilgrims. Arabic-only, RTL, government product. Read
@@ -45,7 +46,7 @@ npm run db:seed:dev-users   # optional dev accounts per role (flagged isDemo)
 npm run dev                 # applies pending migrations, regenerates the client, then http://localhost:3000
 npm run typecheck           # next typegen + tsc
 npm run lint                # eslint + scripts/check-ui-rules.mjs (emoji, RTL utilities)
-npm test                    # vitest: unit + integration against rifada_test database
+npm test                    # vitest: unit + integration against the test database (`TEST_DATABASE_URL`)
 npm run contrast            # WCAG AA check of design tokens
 npm run docs:permissions    # regenerate docs/PERMISSIONS.md after changing the matrix
 npm run seal:keygen         # print a new SEAL_PRIVATE_KEY for .env (electronic seals, D-122)
